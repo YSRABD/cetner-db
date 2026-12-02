@@ -11,6 +11,7 @@ use App\Modules\Employees\Models\EmployeeChangeItem;
 use App\Modules\Employees\Models\EmployeeChangeSet;
 use App\Modules\Employees\Support\FieldCatalogue;
 use App\Modules\Employees\Support\FieldDefinitions;
+use App\Modules\Employees\Support\FieldRules;
 use App\Modules\Employees\Support\FieldValues;
 use App\Modules\Employees\Support\IdentityLock;
 use App\Modules\Employees\Support\ReviewRights;
@@ -55,8 +56,8 @@ final class SubmitEmployeeChanges
 
             $items = array_filter($values, fn ($value) => $value !== null);
             $this->ensureUnique($items, $employee);
-            // As a change does: a contract ending before it starts is refused here, not by the database (D-056).
-            $this->ensureContractOrder($employee, $items);
+            // As a change does: the rules between fields are refused here, not by the database (D-056, D-057).
+            $this->ensureConsistent($employee, $items);
 
             return $this->record($employee, ChangeSetKind::Create, null, null, $items, [], $note, $author, false);
         });
@@ -80,7 +81,7 @@ final class SubmitEmployeeChanges
             }
 
             $identity = $this->guardIdentity($employee, $items);
-            $this->ensureContractOrder($employee, $items);
+            $this->ensureConsistent($employee, $items);
             $this->ensureUnique($items, $employee);
 
             return $this->record($employee, ChangeSetKind::Update, null, null, $items, $old, $note, $author, $identity);
@@ -124,7 +125,7 @@ final class SubmitEmployeeChanges
             $employee = new Employee;
             $employee->forceFill(['created_by' => $uploader->getKey()])->save();
             $items = array_filter($values, fn ($value) => $value !== null);
-            $this->ensureContractOrder($employee, $items);
+            $this->ensureConsistent($employee, $items);
             $this->ensureUnique($items, $employee);
 
             return $this->record($employee, ChangeSetKind::Create, null, null, $items, [], $note, $uploader, false, $approver, $importId);
@@ -138,7 +139,7 @@ final class SubmitEmployeeChanges
         }
 
         IdentityLock::ensureChangeable($employee, $items);
-        $this->ensureContractOrder($employee, $items);
+        $this->ensureConsistent($employee, $items);
         $this->ensureUnique($items, $employee);
 
         return $this->record($employee, ChangeSetKind::Update, null, null, $items, $old, $note, $uploader, false, $approver, $importId);
@@ -179,7 +180,7 @@ final class SubmitEmployeeChanges
 
             [$items, $old] = $this->changes($employee, $values);
             $identity = $this->guardIdentity($employee, $items);
-            $this->ensureContractOrder($employee, $items);
+            $this->ensureConsistent($employee, $items);
             $this->ensureUnique($items, $employee);
 
             return $this->record($employee, ChangeSetKind::Review, $cycle, $period, $items, $old, $note, $author, $identity);
@@ -230,13 +231,13 @@ final class SubmitEmployeeChanges
         return array_intersect(array_keys($items), FieldCatalogue::identityKeys()) !== [];
     }
 
-    private function ensureContractOrder(Employee $employee, array $items): void
+    /** The rules between fields (contract dates, the pilgrimage counts; FieldRules, D-057), on the file as it would be. */
+    private function ensureConsistent(Employee $employee, array $items): void
     {
-        $starts = $items['contract_starts_on'] ?? FieldValues::current($employee, 'contract_starts_on');
-        $ends = $items['contract_ends_on'] ?? FieldValues::current($employee, 'contract_ends_on');
+        $problems = FieldRules::problems($items, $employee->exists && $employee->isActive() ? $employee : null);
 
-        if ($starts !== null && $ends !== null && $ends < $starts && (isset($items['contract_starts_on']) || isset($items['contract_ends_on']))) {
-            throw ValidationException::withMessages(['values.contract_ends_on' => __('employees.contract_ends_before_start')]);
+        if ($problems !== []) {
+            throw ValidationException::withMessages(collect($problems)->mapWithKeys(fn ($message, $field) => ['values.'.$field => $message])->all());
         }
     }
 

@@ -24,3 +24,6 @@ RUN composer install --no-dev --no-interaction --no-progress --prefer-dist --no-
 
 COPY --chown=www-data:www-data . .
 RUN composer dump-autoload --no-dev --optimize --classmap-authoritative
+
+# After composer, which needs what it disables (D-057): no PHP version, no exec/system/shell_exec/popen.
+COPY docker/php/zz-hardening.ini /usr/local/etc/php/conf.d/zz-hardening.ini

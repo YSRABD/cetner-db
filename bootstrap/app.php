@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\UnescapedUnicodeJson;
 use App\Modules\Identity\Http\Middleware\EnsureStaffIsActive;
 use App\Modules\Identity\Http\Middleware\RequireAnyPermission;
@@ -24,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(UnescapedUnicodeJson::class);
+        $middleware->append(SecurityHeaders::class);
         $middleware->alias([
             'staff.active' => EnsureStaffIsActive::class,
             'can.any' => RequireAnyPermission::class,

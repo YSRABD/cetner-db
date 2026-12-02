@@ -46,7 +46,8 @@ class AuditEventApiTest extends TestCase
         foreach ([
             fn () => DB::table('audit_events')->where('id', $event->id)->update(['event' => 'auth.logout']),
             fn () => DB::table('audit_events')->where('id', $event->id)->delete(),
-            fn () => DB::statement('TRUNCATE audit_events'),
+            // CASCADE: the seals' items refer to the events (D-057), and refuse it too.
+            fn () => DB::statement('TRUNCATE audit_events CASCADE'),
         ] as $change) {
             try {
                 DB::transaction($change);

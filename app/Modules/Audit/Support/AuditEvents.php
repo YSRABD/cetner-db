@@ -13,6 +13,7 @@ final class AuditEvents
         'auth.logout' => 'تسجيل خروج',
         'device.approved' => 'اعتماد جهاز',
         'device.revoked' => 'إلغاء جهاز',
+        'audit.chain_check_failed' => 'فحص سجل التدقيق: أختام لا تطابق أحداثها أو أحداث لم تُختم',
         'access.user_created' => 'إضافة مستخدم',
         'access.role_changed' => 'تغيير دور مستخدم',
         'access.role_permissions_added' => 'إضافة صلاحيات إلى دور',

@@ -8,6 +8,10 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+// The audit log (D-057): the new events sealed every minute; every seal checked, and the head logged, nightly.
+Schedule::command('audit:seal')->everyMinute()->withoutOverlapping();
+Schedule::command('audit:verify')->dailyAt('02:40')->timezone(config('hr.timezone'))->withoutOverlapping();
+
 // Every locked identity against its fingerprint, nightly (D-038). The deployment's cron runs the scheduler.
 Schedule::command('employees:verify-identity')->dailyAt('02:30')->timezone(config('hr.timezone'))->withoutOverlapping();
 

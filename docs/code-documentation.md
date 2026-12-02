@@ -1,9 +1,10 @@
 # HR Backend: Technical Documentation (نظام إدارة القوى البشرية)
 
-Status: **Step 7.1** (Step 1: foundation, staff identity and roles, device-bound login, access and user management,
+Status: **Step 8.3** (Step 1: foundation, staff identity and roles, device-bound login, access and user management,
 audit log; Step 2: settings; Step 3: the employee's file with review, history, identity lock and cycles; Step 4: the
 four records with their review and the status report's year; Step 5: the employees' documents; Step 6: the forms,
-the dashboards and the exports; Step 7.1: the import of the owner's workbook).
+the dashboards and the exports; Step 7: the import of the owner's workbook and the Docker deployment; Step 8: the
+frontend's feedback, with the security guide's applicable parts in 8.3).
 Updated at the end of every step.
 
 Audience: developers joining or reviewing the backend.
@@ -115,7 +116,7 @@ HTTP request
 
 ```
 app/
-├── Http/Middleware/UnescapedUnicodeJson.php
+├── Http/Middleware/UnescapedUnicodeJson.php, SecurityHeaders.php (nosniff, no-store, D-057)
 ├── Providers/AppServiceProvider.php, ModuleServiceProvider.php
 ├── Support/BusinessDay.php (Damascus days), ArabicText.php (search key, digits)
 └── Modules/
@@ -152,7 +153,8 @@ app/
     │   ├── Models/         Employee, EmployeeChangeSet, EmployeeChangeItem, EmployeeReview, FieldDefinition
     │   ├── Support/        FieldCatalogue (the 125 fields), FieldDefinitions, FieldValues (normal forms, rules),
     │   │                   ReviewRights, EmployeeDerived, EmployeeComputed, EmployeeWarnings, ReviewStatus,
-    │   │                   EmployeeQuery, ValueLabels
+    │   │                   EmployeeQuery, ValueLabels, FieldRules (rules across fields: the contract's order,
+    │   │                   a pilgrimage count with its answer), TightenedChecks (the owner's later checks)
     │   └── routes.php
     ├── Records/
     │   ├── Actions/        SubmitRecordChanges (one or a batch), ApplyRecordChangeSet, DecideRecordChangeSet,
@@ -202,15 +204,22 @@ app/
     │   ├── Support/        Badges
     │   └── routes.php
     └── Audit/
-        ├── Database/Migrations (2)
+        ├── Console/         SealAuditCommand (audit:seal), VerifyAuditCommand (audit:verify),
+        │                    GrantAppRoleCommand (db:grant-app-role)
+        ├── Database/Migrations (3)
         ├── Http/            AuditEventController, AuditEventIndexRequest, AuditEventResource
         ├── Models/AuditEvent.php
-        ├── Support/         AuditTrail (the writer), AuditEvents (Arabic labels)
+        ├── Notifications/   AuditChainBroken
+        ├── Support/         AuditTrail (the writer), AuditEvents (Arabic labels), AuditSeals (the chain),
+        │                    DatabaseRoles (the application's role)
         └── routes.php
 ```
 
+Outside `app/`: `config/cors.php`, `config/trustedproxy.php`, `docker/php/zz-hardening.ini`, `Dockerfile`,
+`compose.yaml` (section 16), `.github/workflows/ci.yml` (section 16.7).
+
 `ModuleServiceProvider` loads each module's `Database/Migrations`, its `routes.php` under the prefix `/api/v1/staff`
-with the `api` middleware group, and every `Console/*Command.php`.
+with the `api` middleware group and the `staff-api` throttle (D-057), and every `Console/*Command.php`.
 
 ## 6. Conventions
 
@@ -431,7 +440,7 @@ Every failure writes `staff_login_failed` to the log with the real reason (never
 | ------ | ---- | ------- |
 | `RolesAndPermissionsSeeder` | every environment | The catalogue (upsert) and the roles' defaults when first created |
 | `SettingsSeeder` | every environment | The 28 lists' items: the workbook's while a list's table is empty; system codes ensured every run (section 9) |
-| `DevUsersSeeder` | `APP_ENV=local` only | `admin` (system administrator), `supervisor`, `manager` (general manager), `entry` and `entry.two` (data entry); the password is `DevUsersSeeder::PASSWORD` |
+| `DevUsersSeeder` | `APP_ENV=local` only | `admin` (system administrator), `supervisor`, `manager` (general manager), `entry` (data entry); the password is `DevUsersSeeder::PASSWORD` |
 | `DevSettingsSeeder` | `APP_ENV=local` only | The workbook's sample structure (21 units) and its 2026 holidays (D-029) |
 
 Production: `php artisan migrate --force`, then `php artisan db:seed --force` (the catalogues only; re-run safe). A
@@ -447,13 +456,34 @@ Everybody else is added from the application.
 
 ## 8. Audit module (D-017)
 
-`AuditTrail::record($event, $actor, $context)` writes a row of `audit_events` in the transaction of the action and a
-log line.
+`AuditTrail::record($event, $actor, $context, $deviceId = null)` writes a row of `audit_events` in the transaction of
+the action and a log line.
 
 **`audit_events`**: `id` uuid; `event` (dotted, CHECK); `category` (`security` for `access.*`, `device.*`, `auth.*`,
-otherwise `operations`; CHECK); `actor_id` (null: the console or the system); `context` jsonb (GIN index);
-`related_ids` text[] (GIN index; the context's `id`, `*_id`, `*_ids` at any depth; not shown); `ip` (`inet`);
-`created_at`. Append-only: triggers refuse UPDATE, DELETE and TRUNCATE.
+`audit.*` and `documents.downloaded`, otherwise `operations`; CHECK); `actor_id` (null: the console or the system);
+`context` jsonb (GIN index); `related_ids` text[] (GIN index; the context's `id`, `*_id`, `*_ids` at any depth; not
+shown); `ip` (`inet`); `device_id` (the signed-in token's device, or the one a login names; null from the console,
+D-057); `created_at`. Append-only: triggers refuse UPDATE, DELETE and TRUNCATE.
+
+**The seals (D-057).** `audit:seal`, every minute: the events not yet sealed, in id order, each fingerprinted (every
+column above, in a fixed order, as JSON; times in UTC with microseconds), hashed with the last seal's hash into a new
+row of `audit_seals` (`version`, `previous_hash`, `hash`, `events_count`, `first_event_at`, `last_event_at`,
+`scanned_from`, `sealed_at`) that lists its events in `audit_seal_items` (`event_id` primary key, `seal_id`). At most
+5,000 events a seal. Both tables are append-only; a seal must follow the last one (trigger `audit_seals_follow_chain`,
+and a unique index on `previous_hash` with nulls not distinct: one first seal, no fork). The sealing looks at events
+from a day before the last seal (an event is never written more than a day before its transaction commits).
+
+`audit:verify`, 02:40 Damascus: seals what waits, then recomputes every seal from its events and follows the chain
+(`AuditSeals::verify`). The head (`seal_id`, `hash`, `seals`, `events`) goes to the `seals` log
+(`storage/logs/seals-YYYY-MM-DD.log`, level `info` whatever `LOG_LEVEL`, never deleted). A seal that does not match,
+or an event older than an hour unsealed, is a critical log line, an `audit.chain_check_failed` event and an
+`audit_chain_broken` notice to every active holder of `audit.view`; the command fails.
+
+**The database roles (D-057).** The application runs as `hr_app` (`DB_USERNAME` in `compose.yaml`), made by
+`db:grant-app-role` as the owner after every migration (`DatabaseRoles::grant`): rows read and written in the public
+schema, no schema rights; no UPDATE or DELETE on `DatabaseRoles::APPEND_ONLY`, no DELETE on
+`DatabaseRoles::NO_DELETE`, nothing on `migrations`. A new table is the role's on the next `migrate` run; a new
+append-only or never-deleted table goes in its list (a test fails for a table whose trigger refuses DELETE).
 
 Events of Step 1:
 
@@ -473,11 +503,15 @@ Events of Step 1:
 
 | Method | Path | Permission | Purpose |
 | ------ | ---- | ---------- | ------- |
-| GET | `/audit-events` | `audit.view` or `audit.view_related` | Newest first, 50 per page (`per_page` 10 to 200); `event` (exact, or ending with `.` for a kind), `actor_id`, `related_id`, `category`, `from`, `to` (Damascus days). Each event: `id`, `event`, `event_label`, `category`, `actor` (summary), `context`, `ip`, `created_at` |
+| GET | `/audit-events` | `audit.view` or `audit.view_related` | Newest first, 50 per page (`per_page` 10 to 200); `event` (exact, or ending with `.` for a kind), `actor_id`, `related_id`, `device_id` (`audit.view` only, else 422), `category`, `from`, `to` (Damascus days). Each event: `id`, `event`, `event_label`, `category`, `actor` (summary), `context`, `ip` and `device` (`{id, label}`; both null for `audit.view_related`, D-057), `created_at` |
 | GET | `/audit-events/events` | same | The events with `label` and `category`, for the filter |
 
-`audit.view` reads everything; `audit.view_related` the operations only (the security events are hidden). Failed
-logins are in the application log only.
+`audit.view` reads everything; `audit.view_related` the operations only (the security events are hidden), without
+where they came from. Failed logins are in the application log only.
+
+| Event | Label | When |
+| ----- | ----- | ---- |
+| `audit.chain_check_failed` | فحص سجل التدقيق: أختام لا تطابق أحداثها أو أحداث لم تُختم | `audit:verify`: `seal_ids` (at most 50), `broken`, `unsealed` (no actor) |
 
 ## 9. Settings module (Step 2)
 
@@ -678,10 +712,14 @@ the field in Arabic. A list item or unit must be active (an archived one already
 - The owner's tightened rules (1 Dec, D-056): the national number 11 to 20 digits, «رقم القيد» 1 to 10 digits, the
   height 30 to 300 cm, in the field rules (an Arabic 422) and in the database. A server migrated before them gets the
   database checks where no file breaks them; `php artisan employees:tighten-checks` lists the files that do and adds
-  the check once they are corrected.
+  the check once they are corrected. It changes the schema, so on the server it runs as the owner:
+  `docker compose run --rm migrate php artisan employees:tighten-checks` (D-057).
 - «الرقم الذاتي» takes Arabic digits as Latin ones, as the national number does: ٧٧١ and 771 are one number (D-056).
   A file stored before with Arabic digits: `SELECT personal_number FROM employees WHERE personal_number ~ '[٠-٩۰-۹]'`.
 - An addition is checked as a change is: a contract ending before it starts is a 422 (D-056).
+- No «عدد مرات العمرة» when «هل اعتمر» is «لا», nor «عدد مرات الحج» when «هل أدى فريضة الحج» is «لا» (owner, 2 Dec,
+  D-057): checked on the file as it would be (an answer of «لا» while a count is stored is refused too, naming the
+  count), in the import and in the database. The guardian's national number is 11 to 20 digits.
 - An approved movement updates the file as a change «تطبيق حركة» (D-048).
 - Only real changes are kept; nothing changed → 422.
 - Identity lock (D-034): any identity field → `needs_identity_review`, approved by `identity.review` only, which locks
@@ -739,6 +777,8 @@ The values themselves are in the change items, not in the audit log.
 | `sanctum:prune-expired --hours=48` | 03:10 | Tokens expired for two days |
 | `records:apply-due-movements` | 00:10 | Approved movements whose day has come update their files (D-048) |
 | `employees:remind-expiring-contracts` | 06:00 | Contracts ending within 30 days, told once (D-046) |
+| `audit:seal` | every minute | The audit events not yet sealed, chained to the last seal (D-057, section 8) |
+| `audit:verify` | 02:40 | Every seal recomputed and the chain followed; the head to the `seals` log; a failure told to `audit.view` (D-057) |
 
 The fingerprint is HMAC-SHA256 of the six identity values with `HR_IDENTITY_HASH_KEY` (`.env`; APP_KEY if unset).
 Generate it once at installation and keep it with the backups: with another key every fingerprint reads as broken.
@@ -879,6 +919,7 @@ morph, `data` jsonb, `read_at`), sent by `StaffNotice` subclasses inside the tra
 | `change_rejected` | a submission of the file or of a record, an uploaded document or an import is refused | its author (an import's uploader) | `area` (`employees`, `records`, `documents`, `imports`; for a document or an import `change_set_id` is its id), `change_set_id`, `record_type` (records), `employee_id`, `employee_name` (null for an import), `reason`, `reviewer_name`; an import adds `file_name` |
 | `contract_ending_soon` | `employees:remind-expiring-contracts`, 06:00 Damascus: contracts ending within 30 days, once per file and end date | active users with `employees.update`, not the administrator or the general manager | `employee_id`, `personal_number`, `employee_name`, `ends_on`, `days_left` |
 | `identity_check_failed` | `employees:verify-identity` finds locked identities that do not match their fingerprint (D-056) | active users with `identity.review` | `employee_ids` (at most 50), `broken`, `checked` |
+| `audit_chain_broken` | `audit:verify` finds seals that do not match their events, or events older than an hour unsealed (D-057) | active users with `audit.view` | `seal_ids` (at most 50), `broken`, `unsealed`, `seals` |
 | `import_finished` | an approved import was written, or failed while written (D-053) | its uploader and its reviewer | `import_id`, `status` (`approved`, `failed`), `file_name`, `approver_name`, `failure` (`{sheet, sheet_label, line, message}` or null), `files_created`, `files_updated`, `records` (0 when it failed), `applied` (the import's full account, or null) |
 
 | Method | Path | Notes |
@@ -1159,9 +1200,10 @@ PostgreSQL 16), behind the owner's reverse proxy.
 
 | Piece | Where | Notes |
 | ----- | ----- | ----- |
-| nginx and PHP-FPM | `app`, port 8080 (published as 8082) | As `www-data`; `gd` added for mPDF; the health check is `/up` |
-| The scheduler | `app`, the s6 service `laravel-scheduler` | `php artisan schedule:work`; the five commands of section 10.6, on Damascus time. **One replica only** |
-| Start-up (`AUTORUN_ENABLED`) | `app`, before nginx and the scheduler | Waits for the database, `storage:link`, `migrate --force --seed` (the catalogues, re-run safe), `optimize` (config, routes, events, views) |
+| Migrations | `migrate`, a one-off service, before `app` | As the database's owner (`DB_USERNAME`): `migrate --force --seed` (the catalogues, re-run safe), then `db:grant-app-role` (the application's role and its rights, D-057); it stops, and `app` starts only if it succeeded |
+| nginx and PHP-FPM | `app`, port 8080 (published as 8082) | As `www-data`, connected as `hr_app` (D-057); `gd` added for mPDF; `docker/php/zz-hardening.ini` (no PHP version, `exec`, `system` and the like disabled); the health check is `/up` |
+| The scheduler | `app`, the s6 service `laravel-scheduler` | `php artisan schedule:work`; the seven commands of section 10.6, on Damascus time. **One replica only** |
+| Start-up (`AUTORUN_ENABLED`) | `app`, before nginx and the scheduler | `storage:link`, `optimize` (config, routes, events, views); the migrations are the `migrate` service's (`AUTORUN_LARAVEL_MIGRATION=false`) |
 | PostgreSQL 16 | `db` | Not published; data on the `pgdata` volume |
 | Storage | the `storage` volume on `/var/www/html/storage` | Documents (`app/documents`), the daily logs (`logs`, never deleted, D-039), file sessions, mPDF's cache |
 
@@ -1179,8 +1221,11 @@ would bring development values (`LOG_LEVEL=debug`, `QUEUE_CONNECTION=database`) 
 | `APP_KEY` | yes | `php artisan key:generate --show`, once; kept with `HR_IDENTITY_HASH_KEY`. Nothing stored is encrypted with it today |
 | `APP_URL` | yes | The address the desktop app uses, `https://…` |
 | `HR_IDENTITY_HASH_KEY` | yes | The identity fingerprint key (D-038), e.g. `openssl rand -base64 32`, once. **Lost or changed, every locked identity reads as broken** |
-| `DB_PASSWORD` | yes | The database user's password (`DB_USERNAME`, default `hr`; `DB_DATABASE`, default `hr`) |
-| `TRUSTED_PROXIES` | behind a proxy | The proxy's address or range as the container sees it (e.g. `172.16.0.0/12` for a proxy on the Docker network), or `*` when port 8082 is reachable by the proxy alone (bound to `127.0.0.1` or firewalled). Unset, everybody shares the proxy's address: one login throttle (30 a minute) for the whole staff, and the proxy's address in the audit log and the failed-login lines |
+| `DB_PASSWORD` | yes | The database owner's password (`DB_USERNAME`, default `hr`; `DB_DATABASE`, default `hr`): given to `db` and `migrate` only |
+| `DB_APP_PASSWORD` | yes | The application's role's password (`DB_APP_USERNAME`, default `hr_app`), e.g. `openssl rand -base64 24`. Changed: `docker compose run --rm migrate` sets the new one (D-057) |
+| `TRUSTED_PROXIES` | behind a proxy | The proxy's address or range as the container sees it (e.g. `172.16.0.0/12` for a proxy on the Docker network). `*` is ignored (D-057). Unset, everybody shares the proxy's address: one login throttle (30 a minute) and one general throttle for the whole staff, and the proxy's address in the audit log and the failed-login lines |
+| `CORS_ALLOWED_ORIGINS` | no | Web origins allowed to call the API, comma separated; none by default (the desktop app calls from native code). A browser build lists its own, e.g. `http://tauri.localhost` (D-057) |
+| `HR_API_PER_MINUTE` | no | Requests a signed-in user may make in a minute on every staff route, 300 by default (D-057) |
 | `LOG_LEVEL` | no | `warning` (default): failed logins (`staff_login_failed`) and errors are written; the audit's `info` lines are not, the audit table being the record (D-039) |
 
 `APP_LOCALE` and `APP_FALLBACK_LOCALE` are fixed to `ar` in `compose.yaml`: `lang/en` lacks the documents', reports'
@@ -1189,7 +1234,7 @@ and imports' messages.
 ### 16.3 First installation
 
 ```bash
-docker compose up -d --build        # migrates and seeds the catalogues on start
+docker compose up -d --build        # the migrate service migrates, seeds the catalogues and makes hr_app; then app starts
 docker compose exec app php artisan staff:create-admin <username> --first-name=… --last-name=… --personal-number=…
 node tools/device-client.mjs register https://hr.example.local    # or the desktop app, on the admin's PC
 docker compose exec app php artisan staff:approve-device <device-id> <username> --fingerprint="XXXX XXXX …"
@@ -1212,11 +1257,16 @@ Restore into a new installation (same keys), before anybody uses it:
 
 ```bash
 docker compose up -d db
-docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' < hr-2026-11-28.dump
-docker compose up -d app
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl' < hr-2026-11-28.dump
+docker compose up -d app            # the migrate service runs first and gives hr_app its rights on the restored tables
 docker compose exec -T app tar xzf - -C /var/www/html/storage < storage-2026-11-28.tgz
 docker compose exec app php artisan employees:verify-identity    # every locked identity intact = the right key
+docker compose exec app php artisan audit:verify                 # every seal intact; its head = the last one sent off
 ```
+
+The `seals` logs (`storage/logs/seals-*.log`, one line a night) are worth more off the server than on it: send them,
+with the other logs, to a store the server can add to but not change (the security guide's "ship logs off the
+server"). A head that disagrees with an earlier copy means the audit log was rewritten (D-057).
 
 ### 16.5 The proxy in front
 
@@ -1229,17 +1279,29 @@ docker compose exec app php artisan employees:verify-identity    # every locked 
   time limit of its own (`set_time_limit(0)`); `imports:apply {id}` finishes an import left «قيد الاستيراد» by a
   restart.
 - **Headers:** `X-Forwarded-For` and `X-Forwarded-Proto`, read only from `TRUSTED_PROXIES`.
+- **TLS and headers of its own** (the security guide's "Transport"): TLS 1.3, `Strict-Transport-Security`,
+  `server_tokens off`, port 80 redirected. The application sends `nosniff` and `no-store` itself (D-057).
 
 ### 16.6 Upgrades
 
-`git pull && docker compose up -d --build`: the start migrates and seeds again (append-only migrations from the first
-installation on). Take a backup first. `/docs/api` answers 403 outside `local` (Scramble's default); the frontend
+`git pull && docker compose up -d --build`: the `migrate` service migrates and seeds again and renews the role's
+rights (append-only migrations from the first installation on). Take a backup first. A command that changes the
+schema runs the same way, as the owner: `docker compose run --rm migrate php artisan <command>`; the others with
+`docker compose exec app`. An installation from before
+batch 8.3 adds `DB_APP_PASSWORD` to its `.env` first; its tables already belong to the owner (`DB_USERNAME`). `/docs/api` answers 403 outside `local` (Scramble's default); the frontend
 team uses a development copy.
+
+### 16.7 Security
+
+[`docs/security.md`](security.md) takes the security guide item by item: done, not applicable here and why, the app
+team's, the server's. CI (`.github/workflows/ci.yml`) runs the tests on PostgreSQL 16, Pint, Scramble and
+`composer audit` on every push to main and every pull request (D-057).
 
 ## 17. Testing
 
 `php artisan test` (PostgreSQL database `hr_test`, `RefreshDatabase`, the catalogues seeded through
-`DatabaseSeeder` for every test; the field guide's per-request cache cleared): **201 tests**. Fixed device keys in `tests/Support/TestDeviceKeys.php` (D-020); helpers in
+`DatabaseSeeder` for every test; the field guide's per-request cache cleared): **214 tests**. The test database's
+user must be able to create roles (`DatabaseRolesTest`); `postgres` can. Fixed device keys in `tests/Support/TestDeviceKeys.php` (D-020); helpers in
 `tests/Support/StaffTestHelpers.php` (`staffUser($role)`, `admin()`, `pendingDevice()`, `approvedDevice()`,
 `loginThrough()` (challenge and signed login through the API), `actingAsStaff()`).
 
@@ -1251,10 +1313,13 @@ team uses a development copy.
 | `Feature/Identity/StaffUserRegistrationTest` | A user added (normalised username, Arabic digits, hashed password, audit), created inactive with a reason, Arabic messages and field names, unique username and personal number, database CHECKs (username, deactivation) |
 | `Feature/Identity/CreateAdminCommandTest` | `staff:create-admin` with the API's rules, audited `via: console`; weak or mismatched password refused; confirmation when an administrator exists; refused before the roles are seeded |
 | `Feature/Audit/AuditEventApiTest` | Row with actor, category, related ids, address; nothing after a rollback; append-only (update, delete, truncate); category follows the event; newest first with filters (kind, event, related id, actor, Damascus days, bad input); operations only for `audit.view_related`; permission needed; every recorded event has a label and every label is recorded |
+| `Feature/Audit/AuditSealsTest` | The device of a signed-in token on every event, with the address, shown to `audit.view` and hidden from `audit.view_related` (who cannot filter by device); events sealed in a chain, nothing sealed twice, the check intact; the chain neither forks nor is rewritten; an event changed around the guard breaks its seal, the check fails, tells the `audit.view` holders and records a security event; an event the sealing missed is counted (D-057) |
+| `Feature/Audit/DatabaseRolesTest` | The application's role cannot delete, rewrite or truncate the history, delete a file or a change set, alter, disable a trigger, drop or create a table, or read the migrations; the main flows (an addition approved and changed, a record, the log, the badges, logout, the sealing and its check) run under it; every table whose trigger refuses DELETE is in its lists (D-057) |
+| `Feature/Http/SecurityHeadersTest` | `nosniff` and `no-store` and no `X-Powered-By` on every response; no web origin allowed unless listed, a listed one reads `Content-Disposition`; a `*` never a trusted proxy; every staff route throttled per user (D-057) |
 | `Feature/RequestConventionsTest` | Arabic 401, 403, 404 and 429 (with `Retry-After`), Arabic validation messages, all without `\u` escapes; the database session in UTC |
 | `Feature/Identity/ServerInfoTest` | The system, its API version and its modules without a token; its own rate limit, apart from the login's (D-055) |
 | `Feature/Records/RegisterSummaryTest` | The attendance tiles with the month before and without a waiting month; conduct by the kinds' codes and the cases under investigation; debts with the paid share, the overdue and the creditors; no tiles for the movements (D-055) |
-| `Feature/Employees/TightenedChecksTest` | The owner's tightened national number, «رقم القيد» and height refused in Arabic, «رقم القيد» in Arabic digits stored in Latin; a server migrated before: the check waits while a file breaks it, the command lists it, and adds the check once it is corrected (D-056) |
+| `Feature/Employees/TightenedChecksTest` | The owner's tightened national number, «رقم القيد» and height refused in Arabic, «رقم القيد» in Arabic digits stored in Latin; a server migrated before: the check waits while a file breaks it, the command lists it, and adds the check once it is corrected (D-056); a pilgrimage count with «لا» (on an addition, and «لا» answered over a stored count), and a short guardian number, refused in Arabic and by the database (D-057) |
 | `Feature/TrustedProxiesTest` | The forwarded address ignored without a trusted proxy, taken from a trusted one, ignored from a caller outside the trusted range (D-054) |
 | `Feature/Settings/LookupListTest` | The 28 lists, each in its own table, seeded in order with their system codes; the same word in two lists is two rows; everybody reads, the supervisor and the administrator change; added at the end and audited; duplicates by search key (and per list); rename and move; archive, restore (archived duplicate restored, not added); system items renamed, never archived (API and the table's CHECK); an id of another list or an unknown list is 404; reorder all active items; the seeder keeps the managers' changes and restores a missing code |
 | `Feature/Settings/OrgUnitTest` | Six levels with paths and the seventh refused; sibling names unique, cousins free; archive after the children, restore under an active parent; rename; the database trigger (level, root, archive with children, move); data entry reads only |
@@ -1275,10 +1340,11 @@ team uses a development copy.
 | `Feature/Documents/DocumentTest` | The 14 kinds and the five counted; data entry's upload waits (stored by its id, the queue, the badges), the supervisor approves and the completeness follows; a reviewer's upload replaces the current file, the old one superseded and readable, the same content refused; a refusal needs a reason, purges the content, tells the uploader, 410 on download; the uploader alone withdraws; the type from the content, the size limit; the administrator alone removes, with a reason; the download's headers and its security log, `documents.view` needed; a conduct record's document on its record; a document's ✔ from the guide; the database refuses deleting or changing an upload |
 | `Feature/Reports/DashboardTest` | `reports.view` only; the overview's tiles, job statuses with their share, contracts, missing fields, a unit with or without its sub-units, contracts ending soon and files behind on their reviews; the employees dashboard's groups, tiles by item (a renamed item keeps its tile, an added one gets one), its filters, ages, salaries, «طالب حالياً»; the movements dashboard for a year and a month, each leave type, the net, conduct and absence, the chosen employee; one row per file with the year's leave balance and its rating, sorted by the net |
 | `Feature/Reports/FormAndExportTest` | The three forms with the approved values as people read them (a waiting change not printed), the attachments' rows, the status report's year and latest records, the PDF of each (logged), no form for a file not approved; the employees export (every field, a formula kept as text, the list's filters, logged with its rows), a register's and the movements summary's exports, data entry not exporting |
-| `Feature/Imports/ImportTest` | Each sheet's columns matched by title (computed, link, unmatched); every row staged with its line and problems: a value not in its list, a unit not in the structure, a bad national number, a contract out of order, not yes / no, a number twice in the file, another file's national number, a likely duplicate, «مسرح» without its date, a phone typed as a number, a stored employee skipped with its differences, a new file without a name, a review date in the future; a register's unknown or invalid employee, a list value in another spelling, a typed day count, an identical line, a name that differs, a movement as history, a formula-only line ignored; no approval while a row is invalid. An approved import writes the files (identity not locked), their reviews, the movements (taken, the file unchanged) and attendance as change sets of the import, uploader and reviewer kept, rows know what they made, the uploader told, the log; the same file twice refused; update mode corrects a file and a month but never a locked identity, and finds nothing to do the second time; refusals of the whole file (not .xlsx, macros, no known sheet, missing columns, no row); who uploads, reviews, cancels, sends back (notified); a row refused when written rolls everything back and names its line; the tables keep their history; what an import's rows do, per sheet; each row's name; rows found by line, number or name; the import named on every change it wrote, in both queues and the history; the notices' file name and totals (D-056) |
+| `Feature/Imports/ImportTest` | Each sheet's columns matched by title (computed, link, unmatched); every row staged with its line and problems: a value not in its list, a unit not in the structure, a bad national number, a contract out of order, not yes / no, a number twice in the file, another file's national number, a likely duplicate, «مسرح» without its date, a phone typed as a number, a stored employee skipped with its differences, a new file without a name, a review date in the future; a register's unknown or invalid employee, a list value in another spelling, a typed day count, an identical line, a name that differs, a movement as history, a formula-only line ignored; no approval while a row is invalid. An approved import writes the files (identity not locked), their reviews, the movements (taken, the file unchanged) and attendance as change sets of the import, uploader and reviewer kept, rows know what they made, the uploader told, the log; the same file twice refused; update mode corrects a file and a month but never a locked identity, and finds nothing to do the second time; refusals of the whole file (not .xlsx, macros, no known sheet, missing columns, no row); who uploads, reviews, cancels, sends back (notified); a row refused when written rolls everything back and names its line; the tables keep their history; what an import's rows do, per sheet; each row's name; rows found by line, number or name; the import named on every change it wrote, in both queues and the history; the notices' file name and totals (D-056); a row with a pilgrimage count and «لا» invalid (D-057) |
 | `Unit/ArabicTextTest`, `Unit/BusinessDayTest` | Digits, search key; the next Damascus midnight, a day's UTC bounds; days and years by calendar date on the edge days, at three hours of the Damascus day (D-056) |
 
 API documentation check: `php artisan scramble:analyze` must report no warnings. Code style: `./vendor/bin/pint`.
+Both run in CI with the tests and `composer audit` (section 16.7).
 
 The whole login was also run over HTTP with `tools/device-client.mjs` against `php artisan serve`: registration,
 console approval, signed login, a call with the token, the audit log.
@@ -1305,7 +1371,12 @@ console approval, signed login, a call with the token, the audit log.
 - Passwords are not checked against known leaks (OD-4).
 - The device key is protected by the Windows user, not by hardware (D-013).
 - `/docs/api` is reachable in `local` only (Scramble answers 403 elsewhere).
-- Failed logins are in the log file of the storage volume, not sent to a separate log server (D-039).
+- Failed logins are in the log file of the storage volume, not sent to a separate log server (D-039); sending the
+  logs off the server, the `seals` log first, is the server's setup (D-057).
+- The security guide's parts written for end-to-end encryption, a phone per user and an admin panel do not apply;
+  the host name in the signed login message and tokens of minutes need the desktop app too (`docs/security.md`).
+- CI was written against the pinned actions' current releases but has not run yet (no access to GitHub's API from
+  the development environment).
 - Migrations may still change in place until the first production installation; from then on they are append-only
   (recruitment D-101).
 
@@ -1328,3 +1399,4 @@ console approval, signed login, a call with the token, the audit log.
 | 7.2 | The owner's Docker deployment reviewed and completed (D-054): Arabic fixed in `compose.yaml` and `phpunit.xml`; the catalogues seeded on every start; the reverse proxy trusted by address (`TRUSTED_PROXIES`, `config/trustedproxy.php`); no queue; no uploaded files or test disks in the image; the deployment guide (section 16): variables, first installation, backups and restore, the proxy's TLS, body size and timeout, upgrades. 192 tests |
 | 8.1 | The frontend's items 1 to 7 (D-055): Arabic by default in `config/app.php` and `.env.example`; a file not yet approved named from its addition, its counts null; `GET /records/{type}/summary` for the attendance, conduct and debt tiles; codes for «تنويه» and the three later conduct statuses; the records queue's `employee` and `employees_count`; the public `GET /server` with the modules. Item 7 (the desktop app's updates) is the app team's. 197 tests |
 | 8.2 | The frontend's items 8 to 14 and the Employees review's fixes (D-056): each staged row's `full_name` (a new `import_rows` column, frozen by the guard with the row's action, number and changes); `actions` on an import and each sheet; `import_id` and `import_file_name` on both change set resources and the history, an `import_id` filter on both queues; `line` and `q` on the staged rows; the workbook's `file_name` in a refused import's notice and the written totals in `import_finished`; every notification kind documented; «الرقم الذاتي» in Arabic digits taken as Latin; ages, contract days and cycle days counted by calendar date (`BusinessDay::daysBetween`, `yearsBetween`); an addition's contract order checked; a broken fingerprint told to the identity reviewers (`identity_check_failed`); the owner's tightened checks in the field rules, and on servers migrated before them (`employees:tighten-checks`). Item 7 reverted (the app team's). 201 tests |
+| 8.3 | The owner's answers of 2 Dec and the security guide where it fits (D-057): no Umrah or Hajj count with «لا» (field rules, import, database), the guardian's national number 11 to 20 digits; two database roles (`migrate` as the owner, the application as `hr_app` without schema rights, UPDATE or DELETE on the history; `db:grant-app-role`); the audit log's device on every event, its address and device for `audit.view` only, its seals chained every minute and checked nightly (`audit:seal`, `audit:verify`, `audit_chain_broken`, the `seals` log); `nosniff`, `no-store`, no `X-Powered-By`; CORS closed by default with `Content-Disposition` exposed (item 44); every route throttled; `*` never a trusted proxy; PHP's `exec` and the like disabled in the image; CI with pinned actions; `docs/security.md`. 214 tests |

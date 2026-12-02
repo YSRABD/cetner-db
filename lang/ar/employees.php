@@ -14,6 +14,7 @@ return [
     'identity_lock_needs_names' => 'لا تُثبّت الهوية قبل إدخال الاسم واسم الأب والعائلة.',
     'identity_lock_pending_changes' => 'لهذا الملف تعديلات على الهوية بانتظار المراجعة: قرّر فيها أولًا.',
     'contract_ends_before_start' => 'تاريخ انتهاء العقد قبل تاريخ بدايته.',
+    'count_without_yes' => 'لا يُذكر «:count» حين يكون جواب «:question» «لا».',
     'unique_taken' => '«:field» مسجّل لموظف آخر.',
     'unique_waiting' => '«:field» مرسل لموظف آخر وبانتظار المراجعة.',
     'change_stale' => 'تغيّرت هذه الحقول بعد إرسال التعديل: :fields. ردّ التعديل ليُعاد إرساله على القيم الحالية.',

@@ -73,6 +73,15 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // The audit log's chain head, each night (D-057): kept apart, never deleted, and sent off the server.
+        'seals' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/seals.log'),
+            'level' => 'info',
+            'days' => 0,
+            'replace_placeholders' => true,
+        ],
+
         'slack' => [
             'driver' => 'slack',
             'url' => env('LOG_SLACK_WEBHOOK_URL'),

@@ -1,0 +1,90 @@
+# Every push to main and every pull request (D-057): the tests on PostgreSQL 16, the code style, the API
+# documentation without warnings, and the locked packages against the known vulnerabilities. A failure fails the build.
+# Actions are pinned to full commit hashes (the security guide); the version beside each is for reading. To move one
+# forward: `git ls-remote https://github.com/<owner>/<action> refs/tags/<tag>` (an annotated tag's commit is the
+# `^{}` line).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: hr_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hr_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_CONNECTION: pgsql
+      DB_DATABASE: hr_test
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_USERNAME: postgres
+      DB_PASSWORD: secret
+      HR_IDENTITY_HASH_KEY: ci-only-not-a-real-key
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: pdo_pgsql, gd, intl, mbstring, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Composer's cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - name: Install the locked packages
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Known vulnerabilities in the locked packages
+        run: composer audit --locked
+
+      - name: Application key
+        run: cp .env.example .env && php artisan key:generate --no-interaction
+
+      - name: Code style (Pint)
+        run: vendor/bin/pint --test
+
+      - name: Database schema (Scramble reads the models' columns from it)
+        run: php artisan migrate --force --no-interaction
+
+      - name: API documentation without warnings (Scramble)
+        run: php artisan scramble:analyze
+
+      - name: Tests on PostgreSQL 16
+        run: php artisan test

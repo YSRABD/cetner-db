@@ -153,7 +153,7 @@ final class FieldCatalogue
         'military_rank' => ['column' => 'EC', 'label' => 'الرتبة العسكرية', 'section' => 'org', 'cycle' => 'annual', 'type' => 'text', 'max' => 100, 'counts' => false, 'identity' => false],
         'guardian_name' => ['column' => 'ED', 'label' => 'اسم الوصي', 'section' => 'guardian', 'cycle' => 'annual', 'type' => 'text', 'max' => 150, 'counts' => true, 'identity' => false],
         'guardian_relation_id' => ['column' => 'EE', 'label' => 'صلة القرابة بالوصي', 'section' => 'guardian', 'cycle' => 'annual', 'type' => 'list', 'list' => 'guardian_relation', 'counts' => true, 'identity' => false],
-        'guardian_national_number' => ['column' => 'EF', 'label' => 'الرقم الوطني للوصي', 'section' => 'guardian', 'cycle' => 'annual', 'type' => 'digits', 'min' => 5, 'max' => 20, 'counts' => false, 'identity' => false],
+        'guardian_national_number' => ['column' => 'EF', 'label' => 'الرقم الوطني للوصي', 'section' => 'guardian', 'cycle' => 'annual', 'type' => 'digits', 'min' => 11, 'max' => 20, 'counts' => false, 'identity' => false],
         'guardian_phone' => ['column' => 'EG', 'label' => 'هاتف الوصي', 'section' => 'guardian', 'cycle' => 'annual', 'type' => 'phone', 'counts' => true, 'identity' => false],
         'guardian_address' => ['column' => 'EH', 'label' => 'عنوان الوصي', 'section' => 'guardian', 'cycle' => 'annual', 'type' => 'text', 'max' => 500, 'counts' => false, 'identity' => false],
         'did_umrah' => ['column' => 'EQ', 'label' => 'هل اعتمر', 'section' => 'pilgrimage', 'cycle' => 'annual', 'type' => 'bool', 'counts' => true, 'identity' => false],
