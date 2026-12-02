@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property RowStatus $status
  * @property string $action
  * @property ?string $personal_number
+ * @property ?string $full_name
  * @property ?string $employee_id
  * @property ?string $record_id
  * @property array<string, ?string> $cells

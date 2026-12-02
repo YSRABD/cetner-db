@@ -8,6 +8,7 @@ class ChangeRejected extends StaffNotice
     /**
      * @param  'employees'|'records'|'documents'|'imports'  $area  the file's changes, a record's, an uploaded document (D-049) or an import (D-053);
      *                                                             for a document or an import, `change_set_id` is its id
+     * @param  array<string, string|int|null>  $extra  what the area adds to the details: an import's `file_name` (feedback item 12)
      */
     public function __construct(
         private readonly string $area,
@@ -18,6 +19,7 @@ class ChangeRejected extends StaffNotice
         private readonly string $reason,
         private readonly string $reviewerName,
         private readonly ?string $recordType = null,
+        private readonly array $extra = [],
     ) {}
 
     public function kind(): string
@@ -45,6 +47,6 @@ class ChangeRejected extends StaffNotice
             'employee_name' => $this->employeeName,
             'reason' => $this->reason,
             'reviewer_name' => $this->reviewerName,
-        ];
+        ] + $this->extra;
     }
 }

@@ -30,6 +30,31 @@ final class BusinessDay
         return $local->startOfDay()->addDay()->utc();
     }
 
+    /**
+     * Whole calendar days from one date to another, negative when `to` is earlier. A stored date is read as midnight
+     * UTC and "today" is midnight in Damascus, three hours apart: counting their instants cut a day off on some days
+     * (an age one year short on the birthday, a contract ended yesterday shown as ending today). Only their calendar
+     * dates are compared here (D-056).
+     */
+    public static function daysBetween(DateTimeInterface|string $from, DateTimeInterface|string $to): int
+    {
+        return (int) self::calendar($from)->diffInDays(self::calendar($to), false);
+    }
+
+    /** Whole years from one date to another (an age), by their calendar dates, as daysBetween. */
+    public static function yearsBetween(DateTimeInterface|string $from, DateTimeInterface|string $to): int
+    {
+        return (int) self::calendar($from)->diffInYears(self::calendar($to), false);
+    }
+
+    /** A date's calendar day, as given (in its own zone), at midnight UTC, where every day has 24 hours. */
+    private static function calendar(DateTimeInterface|string $date): CarbonImmutable
+    {
+        $day = is_string($date) ? substr($date, 0, 10) : $date->format('Y-m-d');
+
+        return CarbonImmutable::createFromFormat('!Y-m-d', $day, 'UTC');
+    }
+
     /** The UTC instants [start, end) of a business day given as Y-m-d. */
     public static function bounds(string $date): array
     {

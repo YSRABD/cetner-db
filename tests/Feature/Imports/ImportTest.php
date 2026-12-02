@@ -187,8 +187,22 @@ class ImportTest extends TestCase
             ]);
 
         $entry = $this->staffUser();
-        $import = $this->actingAsStaff($entry)->upload($book)->assertCreated()->json('data.id');
+        $import = $this->actingAsStaff($entry)->upload($book)->assertCreated()
+            // What approving it makes, per sheet and in total (feedback item 9).
+            ->assertJsonPath('data.actions', ['create' => 2, 'update' => 0, 'add' => 3, 'correct' => 0, 'skip' => 0])
+            ->assertJsonPath('data.sheets.1.actions', ['create' => 0, 'update' => 0, 'add' => 2, 'correct' => 0, 'skip' => 0])
+            ->json('data.id');
+        $this->getJson(self::API.'/imports')->assertJsonPath('data.0.actions.create', 2);
         $this->getJson(self::API.'/badges')->assertJsonPath('data.mine.pending', 1);
+
+        // Each staged row names its employee; found by line, by the start of the number or by part of the name (items 8, 11).
+        $family = $this->rows($import, 'employees')[5]['full_name'];
+        $this->assertStringStartsWith('سامر علي ', $family);
+        $this->assertSame($family, $this->rows($import, 'movements')[6]['full_name']);
+        $this->getJson(self::API."/imports/{$import}/rows?line=6")->assertJsonCount(3, 'data');
+        $this->getJson(self::API."/imports/{$import}/rows?q=٢٠٠٢")->assertJsonCount(2, 'data');
+        $this->getJson(self::API."/imports/{$import}/rows?sheet=employees&q=".urlencode('علي '))->assertJsonCount(2, 'data');
+        $this->getJson(self::API."/imports/{$import}/rows?q=".urlencode('%'))->assertJsonCount(0, 'data');
 
         $supervisor = $this->staffUser(StaffRole::Supervisor);
         $this->actingAsStaff($supervisor)->getJson(self::API.'/badges')->assertJsonPath('data.reviews.imports', 1);
@@ -223,7 +237,17 @@ class ImportTest extends TestCase
         $this->assertSame($first->id, $this->rows($import, 'employees')[5]['employee_id']);
         $this->assertNotNull($this->rows($import, 'attendance')[6]['record_id']);
         $this->actingAsStaff($entry)->getJson(self::API.'/notifications')->assertJsonPath('data.0.kind', 'import_finished')
-            ->assertJsonPath('data.0.details.status', 'approved');
+            ->assertJsonPath('data.0.details.status', 'approved')
+            // What it wrote, for the app's own words (feedback item 13).
+            ->assertJsonPath('data.0.details.files_created', 2)->assertJsonPath('data.0.details.files_updated', 0)
+            ->assertJsonPath('data.0.details.records', 3);
+
+        // Every change it wrote names it (two additions and a monthly confirmation), in both queues and in the history (item 10).
+        $this->actingAsStaff($supervisor)->getJson(self::API."/employee-changes?status=approved&import_id={$import}")->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.0.import_id', $import)->assertJsonPath('data.0.import_file_name', fn ($n) => str_starts_with($n, 'workbook-'));
+        $this->getJson(self::API."/record-changes?status=approved&import_id={$import}")->assertJsonCount(2, 'data')->assertJsonPath('data.0.import_id', $import);
+        $this->getJson(self::API.'/employee-changes?status=approved&import_id='.fake()->uuid())->assertJsonCount(0, 'data');
+        $this->getJson(self::API."/employees/{$first->id}/history")->assertJsonPath('data.0.import_id', $import);
         foreach (['imports.uploaded', 'imports.approved', 'imports.applied'] as $event) {
             $this->assertDatabaseHas('audit_events', ['event' => $event]);
         }
@@ -333,7 +357,9 @@ class ImportTest extends TestCase
         $this->postJson(self::API."/imports/{$id}/approve")->assertUnprocessable();
 
         $this->actingAsStaff($entry)->getJson(self::API.'/notifications')->assertJsonPath('data.0.details.area', 'imports')
-            ->assertJsonPath('data.0.details.change_set_id', $id);
+            ->assertJsonPath('data.0.details.change_set_id', $id)
+            // The workbook's name, for the app's own words (feedback item 12).
+            ->assertJsonPath('data.0.details.file_name', fn ($n) => str_starts_with($n, 'workbook-'));
         $this->getJson(self::API.'/imports?mine=1')->assertJsonCount(1, 'data')->assertJsonPath('data.0.status_label', 'مردود');
         $this->assertSame(0, Employee::query()->where('personal_number', '4001')->count());
     }

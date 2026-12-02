@@ -12,8 +12,6 @@ node_modules
 vendor
 public/hot
 public/storage
-public/updates
-docker
 bootstrap/cache/*.php
 storage/logs/*
 storage/app/documents

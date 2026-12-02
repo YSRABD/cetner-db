@@ -91,7 +91,8 @@ final class FieldValues
 
         $type = FieldCatalogue::get($key)['type'];
 
-        if (is_string($value) && in_array($type, ['digits', 'phone', 'int', 'year', 'rate', 'decimal', 'money', 'list', 'org_unit', 'date'], true)) {
+        // «الرقم الذاتي» (code) too, so ٧٧١ and 771 are one number (D-056).
+        if (is_string($value) && in_array($type, ['code', 'digits', 'phone', 'int', 'year', 'rate', 'decimal', 'money', 'list', 'org_unit', 'date'], true)) {
             $value = ArabicText::digitsToAscii($value);
         }
 

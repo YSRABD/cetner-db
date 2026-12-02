@@ -17,7 +17,7 @@ final class EmployeeComputed
     /** «العمر»: whole years. */
     public static function age(Employee $employee): ?int
     {
-        return $employee->birth_date === null ? null : (int) CarbonImmutable::instance($employee->birth_date)->diffInYears(BusinessDay::today());
+        return $employee->birth_date === null ? null : BusinessDay::yearsBetween($employee->birth_date, BusinessDay::today());
     }
 
     /**
@@ -35,7 +35,7 @@ final class EmployeeComputed
         $from = CarbonImmutable::instance(min($starts));
         $to = $employee->discharge_date !== null ? CarbonImmutable::instance($employee->discharge_date) : BusinessDay::today();
 
-        return round($from->diffInDays($to, false) / 365.25, 1);
+        return round(BusinessDay::daysBetween($from, $to) / 365.25, 1);
     }
 
     /** The date «سنوات الخدمة» counts from: the earliest of assignment, appointment and contract signature. */
@@ -61,7 +61,7 @@ final class EmployeeComputed
     {
         return $employee->contract_ends_on === null
             ? null
-            : (int) BusinessDay::today()->diffInDays(CarbonImmutable::instance($employee->contract_ends_on), false);
+            : BusinessDay::daysBetween(BusinessDay::today(), $employee->contract_ends_on);
     }
 
     /** The code of a system item a list field holds (D-025), or null. */

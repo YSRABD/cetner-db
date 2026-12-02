@@ -51,6 +51,11 @@ class ImportRowResource extends JsonResource
             'action' => $this->action,
             'action_label' => self::ACTIONS[$this->action],
             'personal_number' => $this->personal_number,
+            /**
+             * Who the row is about (feedback item 8): on the employees' sheet, the name its cells make; on a register,
+             * the file's name, or the sheet's «اسم الموظف» when no file matches. Null for imports staged before it.
+             */
+            'full_name' => $this->full_name,
             /** The stored file it updates or names; once written, the file it made. */
             'employee_id' => $this->employee_id,
             /** Once written, the record it made or corrected. */

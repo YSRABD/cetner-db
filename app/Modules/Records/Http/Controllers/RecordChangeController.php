@@ -25,6 +25,7 @@ class RecordChangeController extends Controller
             ->where('status', $status)
             ->when($f['record_type'] ?? null, fn ($q, $t) => $q->where('record_type', $t))
             ->when($f['employee_id'] ?? null, fn ($q, $id) => $q->whereIn('id', RecordChangeItem::query()->select('change_set_id')->where('employee_id', $id)))
+            ->when($f['import_id'] ?? null, fn ($q, $id) => $q->where('import_id', $id))
             ->when(! empty($f['mine']), fn ($q) => $q->where('submitted_by', $request->user()->id))
             // The queue oldest first; decided sets newest decided first; or as asked.
             ->orderBy($f['sort'] ?? ($status === 'pending' ? 'submitted_at' : 'reviewed_at'), $f['direction'] ?? ($status === 'pending' ? 'asc' : 'desc'))

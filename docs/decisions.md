@@ -751,10 +751,16 @@ Template at the end of this file.
   - Laravel database notifications (`notifications`), each `{id, kind, title, message, details, read_at, created_at}`;
     `GET /notifications` (mine, newest first, `unread=1`), `GET /notifications/unread-count`, `POST
     /notifications/{id}/read` (404 for another's), `POST /notifications/read-all`.
-  - Two kinds: **`change_rejected`**, to a submission's author with the reviewer's reason (file and records); and
-    **`contract_ending_soon`**, every morning at 06:00 (`employees:remind-expiring-contracts`), for contracts ending
-    within 30 days, once per file and end date, to the active users who update files (data entry and the
-    supervisor), not the administrator or the general manager, as the hiring system does.
+  - Three kinds (the third since Step 7, D-053; listed here since batch 8.2, D-056):
+    - **`change_rejected`**, to a submission's author with the reviewer's reason. Its `area` says what was sent
+      back: the file (`employees`), a record (`records`), an uploaded document (`documents`, D-049) or an import
+      (`imports`, D-053, with its `file_name`).
+    - **`contract_ending_soon`**, every morning at 06:00 (`employees:remind-expiring-contracts`), for contracts
+      ending within 30 days, once per file and end date, to the active users who update files (data entry and the
+      supervisor), not the administrator or the general manager, as the hiring system does.
+    - **`import_finished`**, to an approved import's uploader and reviewer once it is written or has failed, with
+      what it wrote (`files_created`, `files_updated`, `records`) or why it failed.
+  - Each kind's details are listed in section 12 of the code documentation.
   - **`GET /badges`**: `notifications.unread`; `reviews` (reviewers: the file's and the records' changes waiting for
     them, not their own); `identity` (the administrator: identity changes waiting, files to lock); `mine.pending`;
     `employees` (`contracts_ending_soon`, `monthly_overdue`). A section the user does not see is null.
@@ -1059,16 +1065,50 @@ The desktop app team's list of what the app needs from the backend (`backend-fee
   - **Which system answers here (items 5 and 6):** `GET /api/v1/staff/server`, without a token, with its own limit
     (60 a minute per address): `{system: "hr", name, api_version: 1, modules: [...]}`. The modules are the folders
     under `app/Modules`, lower case, so a module arrives in the list with its routes, never before.
-  - **The desktop app's updates (item 7):** an `updates` service in `compose.yaml` mirrors the app's latest GitHub
-    release (never a draft or a prerelease) every 5 minutes into a volume the app container serves read-only at
-    `/updates/`. It publishes only a release whose `latest.json` names installers the release has, each checked
-    against the release's size and SHA-256, points `latest.json` at this server, and writes it last. The installers'
-    signatures are the app's to check (its updater key). `DESKTOP_RELEASES_REPO` names the repository; unset,
-    nothing is mirrored.
+  - **The desktop app's updates (item 7):** left to the desktop app's team, who serve them their own way (owner,
+    2 Dec); nothing in this repository.
 - **Rejected:** a completeness for a waiting file computed from its proposed values (it would count fields nobody
   approved, and look like the file's); a tiles endpoint for movements and payments (not asked; their registers
-  count with `meta.total`); serving the updates through Laravel (static files need no PHP, and nginx serves them
-  even while the application starts); an upload to the server by hand.
+  count with `meta.total`).
+
+### D-056 Batch 8.2: the import's items (8 to 14) and the Employees review's fixes
+
+- **Status:** Accepted (2 Dec)
+- **Decision:**
+  - **A staged row names its employee (item 8):** `import_rows.full_name`, stored when staged: on the employees'
+    sheet, the name the row's cells make; on a register, the stored file's name, the same workbook's employee row's,
+    or the sheet's «اسم الموظف» when no file matches. The guard now freezes it, with the row's action, number and
+    changes, which it did not list before. Imports staged before have none.
+  - **What approving makes (item 9):** `actions` (`create`, `update`, `add`, `correct`, `skip`) beside `counts`, on
+    the import and each sheet, counted from its rows (every row, an invalid one with what it would do).
+  - **A change names its import (item 10):** `import_id` and `import_file_name` on both change set resources and on
+    the file's history; an `import_id` filter on both queues.
+  - **Rows found as the owner looks for them (item 11):** `line`, and `q` (the start of the number, Arabic digits
+    too, or part of the name).
+  - **The notices carry what the app writes its own words from (items 12, 13, 14):** a refused import's
+    `change_rejected` adds `file_name`; `import_finished` adds `files_created`, `files_updated` and `records`;
+    D-046 and section 12 list every kind with its recipients and details.
+  - **The Employees review's bugs:**
+    - «الرقم الذاتي» takes Arabic digits as Latin ones: ٧٧١ and 771 were two people.
+    - Days and years between a stored date and today are counted by calendar date (`BusinessDay::daysBetween`,
+      `yearsBetween`): a stored date is midnight UTC and today midnight in Damascus, and their difference cut a day
+      off (a contract ended yesterday read «0 days left», a person a year younger on the birthday, a cycle's days a
+      day short).
+    - An addition checks the contract's order as a change does (a 422, not the database's 500).
+    - A broken fingerprint is told to every identity reviewer (`identity_check_failed`), each night it stays.
+  - **The owner's tightened checks (1 Dec):** the national number 11 to 20 digits, «رقم القيد» 1 to 10 digits, the
+    height 30 to 300 cm. The owner wrote them into the table's first migration; the field rules now say the same, so
+    a wrong value is an Arabic 422, not a 500. A server migrated before gets them from a new migration where no file
+    breaks them; one that some files break waits (else every later change to those files would fail), and
+    `employees:tighten-checks` lists those files and adds it once they are corrected.
+  - **Item 7 reverted:** the desktop app's updates are the app team's (owner, 2 Dec).
+- **Rejected:** converting stored personal numbers written in Arabic digits (a locked identity cannot change, and
+  its fingerprint would break; the query in section 10.3 finds them); adding a tightened check over files that
+  break it (`NOT VALID` still refuses every later change to those files); a migration that fails the start-up until
+  the data is corrected.
+- **Open for the owner:** the new Umrah check (`(did_umrah IS FALSE AND umrah_count IS NULL) OR umrah_count BETWEEN
+  0 AND 100`) accepts «لا» with a count; if the rule is "no count when the answer is no", it needs rewriting, and
+  perhaps the same for Hajj. Whether the guardian's national number is 11 to 20 digits too.
 
 ---
 

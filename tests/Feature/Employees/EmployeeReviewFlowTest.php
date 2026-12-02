@@ -46,7 +46,7 @@ class EmployeeReviewFlowTest extends TestCase
             ->assertJsonPath('data.fields.gender_id.pending.0.display', 'ذكر')
             // Who it is about comes from the addition; nothing is counted before approval (feedback item 2).
             ->assertJsonPath('data.full_name', 'سامر خالد العلي')
-            ->assertJsonPath('data.personal_number', fn ($n) => $n !== null)
+            ->assertJsonPath('data.personal_number', '77120')
             ->assertJsonPath('data.completeness', null)
             ->assertJsonPath('data.completeness_filled', null)
             ->assertJsonPath('data.completeness_counted', 73)
@@ -56,7 +56,7 @@ class EmployeeReviewFlowTest extends TestCase
         $this->getJson(self::API.'/employees?file_status=pending')->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.full_name', 'سامر خالد العلي')
             ->assertJsonPath('data.0.national_number', '05551234567')
-            ->assertJsonPath('data.0.personal_number', fn ($n) => $n !== null)
+            ->assertJsonPath('data.0.personal_number', '77120')
             ->assertJsonPath('data.0.completeness', null)
             ->assertJsonPath('data.0.missing_count', null);
 
@@ -221,7 +221,7 @@ class EmployeeReviewFlowTest extends TestCase
 
     public function test_a_file_needs_a_name_and_the_history_cannot_be_rewritten(): void
     {
-        $this->actingAsStaff($this->staffUser())->postJson(self::API.'/employees', ['values' => ['national_number' => '3333333']])
+        $this->actingAsStaff($this->staffUser())->postJson(self::API.'/employees', ['values' => ['national_number' => '33333333333']])
             ->assertUnprocessable()->assertJsonValidationErrors(['values.first_name', 'values.father_name', 'values.family_name']);
 
         $employee = $this->employeeFile();
@@ -250,5 +250,23 @@ class EmployeeReviewFlowTest extends TestCase
         $this->getJson(self::API."/employees/{$employee->id}")->assertOk();
         $this->getJson(self::API.'/employees')->assertOk()->assertJsonCount(1, 'data');
         $this->patchJson(self::API."/employees/{$employee->id}", ['values' => ['notes' => 'x']])->assertForbidden();
+    }
+
+    /** D-056: an addition is checked as a change is, and «الرقم الذاتي» is one number in any digits. */
+    public function test_an_addition_is_checked_as_a_change_is(): void
+    {
+        $this->actingAsStaff($this->admin());
+        $values = ['personal_number' => '٨٨١', 'national_number' => '05559876543', 'first_name' => 'سامر', 'father_name' => 'خالد', 'family_name' => 'العلي'];
+
+        // A contract ending before it starts: the Arabic 422, not the database's 500.
+        $this->postJson(self::API.'/employees', ['values' => $values + ['contract_starts_on' => '2026-05-01', 'contract_ends_on' => '2026-01-01']])
+            ->assertUnprocessable()->assertJsonValidationErrors(['values.contract_ends_on' => __('employees.contract_ends_before_start')]);
+
+        $this->postJson(self::API.'/employees', ['values' => $values])->assertCreated();
+        $this->assertDatabaseHas('employees', ['personal_number' => '881']);
+
+        // The same number in Latin digits is the same person.
+        $this->postJson(self::API.'/employees', ['values' => ['personal_number' => '881', 'national_number' => '05559876544'] + $values])
+            ->assertUnprocessable()->assertJsonValidationErrors('values.personal_number');
     }
 }

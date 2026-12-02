@@ -38,7 +38,7 @@ final class ImportStager
     /** @var array<int, string>|null movement type id => code */
     private ?array $movementCodes = null;
 
-    /** @var array<string, array{line: int, status: RowStatus, employee_id: ?string, name: ?string}> «الرقم الذاتي» => the employees' row */
+    /** @var array<string, array{line: int, status: RowStatus, employee_id: ?string, name: ?string, full_name: ?string}> «الرقم الذاتي» => the employees' row */
     private array $fileRows = [];
 
     /** @var list<array<string, mixed>> */
@@ -341,7 +341,13 @@ final class ImportStager
             $this->workbookWarnings($values, $issues);
 
             $status = self::status($issues, $action === 'skip');
-            $this->fileRows[$number ?? '#'.$line] ??= ['line' => $line, 'status' => $status, 'employee_id' => $existing?->id, 'name' => ArabicText::searchKey((string) ($existing?->fullName() ?? $r['full_name']))];
+            $fullName = $r['full_name'] === '' ? null : $r['full_name'];
+            $this->fileRows[$number ?? '#'.$line] ??= [
+                'line' => $line, 'status' => $status, 'employee_id' => $existing?->id,
+                'name' => ArabicText::searchKey((string) ($existing?->fullName() ?? $fullName)),
+                // What the registers' rows show (feedback item 8): the stored file's name, or this row's.
+                'full_name' => $existing?->fullName() ?? $fullName,
+            ];
 
             if ($number !== null && isset($twice[$number])) {
                 $this->fileRows[$number]['status'] = RowStatus::Invalid;
@@ -350,6 +356,8 @@ final class ImportStager
             $this->rows[] = [
                 'sheet' => ImportSheet::Employees->value,
                 'line' => $line,
+                // The name the row's cells make (feedback item 8).
+                'full_name' => $fullName,
                 'status' => $status->value,
                 'action' => $action,
                 'personal_number' => $number,
@@ -649,6 +657,7 @@ final class ImportStager
             $recordId = null;
             $changes = null;
             $name = null;
+            $fullName = null;
 
             if ($number === null) {
                 $issues[] = self::issue('error', 'personal_number', __('imports.personal_number_missing'));
@@ -661,6 +670,7 @@ final class ImportStager
 
                 $employeeId = $file['employee_id'];
                 $name = $file['name'];
+                $fullName = $file['full_name'];
             } elseif (isset($stored[$number])) {
                 if (! $stored[$number]->isActive()) {
                     $issues[] = self::issue('error', 'personal_number', __('imports.employee_not_active', ['number' => $number]));
@@ -668,6 +678,7 @@ final class ImportStager
 
                 $employeeId = $stored[$number]->id;
                 $name = ArabicText::searchKey((string) $stored[$number]->fullName());
+                $fullName = $stored[$number]->fullName();
             } else {
                 $issues[] = self::issue('error', 'personal_number', __('imports.employee_unknown', ['number' => $number]));
             }
@@ -743,6 +754,8 @@ final class ImportStager
             $this->rows[] = [
                 'sheet' => $sheet->value,
                 'line' => $line,
+                // The file's name, or the sheet's «اسم الموظف» when no file matches (feedback item 8).
+                'full_name' => $fullName ?? (trim((string) $r['name_check']) === '' ? null : trim((string) $r['name_check'])),
                 'status' => $status->value,
                 'action' => $action,
                 'personal_number' => $number,

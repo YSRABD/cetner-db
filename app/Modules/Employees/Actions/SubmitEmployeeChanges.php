@@ -55,6 +55,8 @@ final class SubmitEmployeeChanges
 
             $items = array_filter($values, fn ($value) => $value !== null);
             $this->ensureUnique($items, $employee);
+            // As a change does: a contract ending before it starts is refused here, not by the database (D-056).
+            $this->ensureContractOrder($employee, $items);
 
             return $this->record($employee, ChangeSetKind::Create, null, null, $items, [], $note, $author, false);
         });

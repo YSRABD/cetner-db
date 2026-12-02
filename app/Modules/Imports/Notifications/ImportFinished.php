@@ -36,14 +36,24 @@ class ImportFinished extends StaffNotice
             .(isset($f['line']) ? " (ورقة «{$f['sheet_label']}»، السطر {$f['line']})" : '').': '.($f['message'] ?? '');
     }
 
+    /**
+     * `files_created`, `files_updated` and `records` (every register's records added or corrected) count what it
+     * wrote, 0 when it failed (feedback item 13); `applied` is the full account, as the import has it.
+     */
     public function details(): array
     {
+        $made = $this->import->status === ImportStatus::Approved ? ($this->import->applied ?? []) : [];
+
         return [
             'import_id' => $this->import->id,
             'status' => $this->import->status->value,
             'file_name' => $this->import->file_name,
             'approver_name' => $this->approverName,
             'failure' => $this->import->failure,
+            'files_created' => (int) ($made['files_created'] ?? 0),
+            'files_updated' => (int) ($made['files_updated'] ?? 0),
+            'records' => (int) array_sum(array_map(fn ($r) => array_sum($r), $made['records'] ?? [])),
+            'applied' => $made === [] ? null : $made,
         ];
     }
 }

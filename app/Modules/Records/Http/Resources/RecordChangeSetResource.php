@@ -9,6 +9,7 @@ use App\Modules\Records\Models\RecordChangeItem;
 use App\Modules\Records\Models\RecordChangeSet;
 use App\Modules\Records\Support\RecordCatalogue;
 use App\Modules\Records\Support\RecordLabels;
+use App\Support\ImportNames;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +39,10 @@ class RecordChangeSetResource extends JsonResource
             /** The employee, when every change is about the same one; null when they are about several. */
             'employee' => $this->soleEmployee(),
             'note' => $this->note,
+            /** The import that wrote it (feedback item 10); null for a change sent from a form. */
+            'import_id' => $this->import_id,
+            /** That import's workbook, as uploaded. */
+            'import_file_name' => ImportNames::fileName($this->import_id),
             'submitted_by' => new StaffUserSummaryResource($this->submitter),
             'submitted_at' => $this->submitted_at->toIso8601String(),
             'self_approved' => $this->self_approved,

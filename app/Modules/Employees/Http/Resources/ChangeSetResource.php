@@ -7,6 +7,7 @@ use App\Modules\Employees\Support\FieldCatalogue;
 use App\Modules\Employees\Support\ReviewRights;
 use App\Modules\Employees\Support\ValueLabels;
 use App\Modules\Identity\Http\Resources\StaffUserSummaryResource;
+use App\Support\ImportNames;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Throwable;
@@ -41,6 +42,10 @@ class ChangeSetResource extends JsonResource
             'status_label' => $this->status->label(),
             'needs_identity_review' => $this->needs_identity_review,
             'note' => $this->note,
+            /** The import that wrote it (feedback item 10); null for a change sent from a form. */
+            'import_id' => $this->import_id,
+            /** That import's workbook, as uploaded. */
+            'import_file_name' => ImportNames::fileName($this->import_id),
             'submitted_by' => new StaffUserSummaryResource($this->submitter),
             'submitted_at' => $this->submitted_at->toIso8601String(),
             'self_approved' => $this->self_approved,

@@ -4,13 +4,16 @@ namespace App\Modules\Employees\Console;
 
 use App\Modules\Audit\Support\AuditTrail;
 use App\Modules\Employees\Models\Employee;
+use App\Modules\Employees\Notifications\IdentityCheckFailed;
 use App\Modules\Employees\Support\IdentityLock;
+use App\Modules\Identity\Models\StaffUser;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Checks every locked identity against its fingerprint (D-038). A mismatch means the identity was changed
- * around the application and the database trigger (someone with database rights), and is reported loudly.
+ * around the application and the database trigger (someone with database rights), and is reported loudly: in the
+ * log, the audit log, and a notice to every identity reviewer (D-056).
  * Scheduled daily (routes/console.php).
  */
 class VerifyIdentityCommand extends Command
@@ -42,6 +45,12 @@ class VerifyIdentityCommand extends Command
 
         Log::critical('employees.identity_fingerprint_mismatch', ['employee_ids' => $broken]);
         AuditTrail::record('employees.identity_check_failed', null, ['employee_ids' => $broken, 'checked' => $checked]);
+
+        // The worst this module can detect: told in the application, not only in a log nobody reads (D-056).
+        $notice = new IdentityCheckFailed($broken, $checked);
+        StaffUser::query()->where('is_active', true)->with('role')->get()
+            ->filter(fn (StaffUser $user) => $user->hasPermission('identity.review'))
+            ->each(fn (StaffUser $user) => $user->notify($notice));
 
         $this->error(count($broken)." of {$checked} locked identities do not match their fingerprint:");
 
