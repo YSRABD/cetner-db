@@ -43,7 +43,7 @@ class RemindExpiringContractsCommand extends Command
                 }
 
                 $notice = new ContractEndingSoon($employee->id, $employee->personal_number, $employee->fullName(), $endsOn,
-                    (int) $today->diffInDays($employee->contract_ends_on));
+                    BusinessDay::daysBetween($today, $employee->contract_ends_on));
 
                 foreach ($recipients as $user) {
                     $user->notify($notice);

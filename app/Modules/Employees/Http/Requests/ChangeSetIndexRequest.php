@@ -16,6 +16,8 @@ class ChangeSetIndexRequest extends FormRequest
             'status' => ['nullable', Rule::enum(ChangeSetStatus::class)],
             'kind' => ['nullable', Rule::enum(ChangeSetKind::class)],
             'employee_id' => ['nullable', 'uuid'],
+            /** Only what this import wrote (feedback item 10). */
+            'import_id' => ['nullable', 'uuid'],
             /** Only the ones I submitted. */
             'mine' => ['nullable', 'boolean'],
             /** Only those that change who the person is (the administrator's to approve). */

@@ -24,6 +24,7 @@ class ChangeSetController extends Controller
             ->where('status', $status)
             ->when($f['kind'] ?? null, fn ($q, $kind) => $q->where('kind', $kind))
             ->when($f['employee_id'] ?? null, fn ($q, $id) => $q->where('employee_id', $id))
+            ->when($f['import_id'] ?? null, fn ($q, $id) => $q->where('import_id', $id))
             ->when(! empty($f['mine']), fn ($q) => $q->where('submitted_by', $request->user()->id))
             ->when(isset($f['needs_identity_review']), fn ($q) => $q->where('needs_identity_review', (bool) $f['needs_identity_review']))
             // The queue oldest first; decided sets newest decided first; or as asked.

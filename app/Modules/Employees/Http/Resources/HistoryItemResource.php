@@ -6,6 +6,7 @@ use App\Modules\Employees\Models\EmployeeChangeItem;
 use App\Modules\Employees\Support\FieldCatalogue;
 use App\Modules\Employees\Support\ValueLabels;
 use App\Modules\Identity\Http\Resources\StaffUserSummaryResource;
+use App\Support\ImportNames;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -43,6 +44,9 @@ class HistoryItemResource extends JsonResource
             'approved_by' => new StaffUserSummaryResource($set->reviewer),
             'approved_at' => $set->reviewed_at?->toIso8601String(),
             'self_approved' => $set->self_approved,
+            /** The import that wrote it (feedback item 10); null for a change sent from a form. */
+            'import_id' => $set->import_id,
+            'import_file_name' => ImportNames::fileName($set->import_id),
         ];
     }
 }

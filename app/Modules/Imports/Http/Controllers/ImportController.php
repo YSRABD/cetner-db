@@ -16,6 +16,7 @@ use App\Modules\Imports\Http\Resources\ImportRowResource;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Models\ImportRow;
 use App\Modules\Records\Support\RecordLabels;
+use App\Support\ArabicText;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -27,11 +28,15 @@ class ImportController extends Controller
     {
         $f = $request->validated();
 
-        return ImportResource::collection(Import::query()->with(['uploader', 'decider'])
+        $imports = Import::query()->with(['uploader', 'decider'])
             ->when($f['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
             ->when(! empty($f['mine']), fn ($q) => $q->where('uploaded_by', $request->user()->id))
             ->orderByDesc('uploaded_at')->orderBy('id')
-            ->paginate((int) ($f['per_page'] ?? 25))->withQueryString());
+            ->paginate((int) ($f['per_page'] ?? 25))->withQueryString();
+
+        ImportResource::prepareActions($imports->getCollection());
+
+        return ImportResource::collection($imports);
     }
 
     /**
@@ -62,6 +67,13 @@ class ImportController extends Controller
             ->when($f['sheet'] ?? null, fn ($q, $s) => $q->where('sheet', $s))
             ->when($f['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
             ->when($f['personal_number'] ?? null, fn ($q, $n) => $q->where('personal_number', $n))
+            ->when($f['line'] ?? null, fn ($q, $line) => $q->where('line', $line))
+            ->when(trim($f['q'] ?? '') !== '', function ($q) use ($f) {
+                $text = trim($f['q']);
+                $digits = ArabicText::digitsToAscii($text);
+                $q->where(fn ($w) => $w->where('personal_number', 'like', addcslashes($digits, '%_\\').'%')
+                    ->orWhere('full_name', 'ilike', '%'.addcslashes($text, '%_\\').'%'));
+            })
             ->orderByRaw("array_position(ARRAY['employees','movements','attendance','conduct','debts']::varchar[], sheet)")->orderBy('line')
             ->paginate((int) ($f['per_page'] ?? 50))->withQueryString());
     }

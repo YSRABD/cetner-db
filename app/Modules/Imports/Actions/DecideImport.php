@@ -53,7 +53,8 @@ final class DecideImport
             $import->forceFill(['status' => ImportStatus::Rejected, 'decided_by' => $reviewer->getKey(), 'decided_at' => now(), 'decision_note' => self::clean($reason)])->save();
 
             AuditTrail::record('imports.rejected', $reviewer, ['import_id' => $import->id, 'reason' => self::clean($reason)]);
-            $import->uploader?->notify(new ChangeRejected('imports', $import->id, 'استيراد «'.$import->file_name.'»', null, null, (string) self::clean($reason), $reviewer->fullName()));
+            $import->uploader?->notify(new ChangeRejected('imports', $import->id, 'استيراد «'.$import->file_name.'»', null, null, (string) self::clean($reason), $reviewer->fullName(),
+                extra: ['file_name' => $import->file_name]));
 
             return $import;
         });

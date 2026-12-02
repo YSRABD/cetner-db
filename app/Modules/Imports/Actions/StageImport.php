@@ -71,6 +71,7 @@ final class StageImport
                     'status' => $row['status'],
                     'action' => $row['action'],
                     'personal_number' => $row['personal_number'],
+                    'full_name' => $row['full_name'] === null ? null : mb_substr($row['full_name'], 0, 300),
                     'employee_id' => $row['employee_id'],
                     'record_id' => $row['record_id'],
                     'cells' => json_encode($row['cells'], JSON_UNESCAPED_UNICODE),

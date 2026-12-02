@@ -17,6 +17,8 @@ class RecordChangeIndexRequest extends FormRequest
             'record_type' => ['nullable', Rule::enum(RecordType::class)],
             /** Submissions with a change for this employee. */
             'employee_id' => ['nullable', 'uuid'],
+            /** Only what this import wrote (feedback item 10). */
+            'import_id' => ['nullable', 'uuid'],
             /** Only the ones I submitted. */
             'mine' => ['nullable', 'boolean'],
             /** submitted_at (the queue's default, oldest first) or reviewed_at (decided sets' default, newest first). */

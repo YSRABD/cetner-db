@@ -20,7 +20,7 @@ class NotificationResource extends JsonResource
 
         return [
             'id' => (string) $this->id,
-            /** change_rejected, contract_ending_soon */
+            /** change_rejected, contract_ending_soon, import_finished (D-046, D-053) */
             'kind' => (string) ($data['kind'] ?? ''),
             'title' => (string) ($data['title'] ?? ''),
             'message' => (string) ($data['message'] ?? ''),

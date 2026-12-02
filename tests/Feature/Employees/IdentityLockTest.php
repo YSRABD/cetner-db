@@ -162,8 +162,15 @@ class IdentityLockTest extends TestCase
         DB::table('employees')->where('id', $employee->id)->update(['national_number' => '98765432109']);
         DB::statement('ALTER TABLE employees ENABLE TRIGGER employees_identity_locked');
 
+        $admin = $this->admin();
+        $entry = $this->staffUser();
         $this->artisan('employees:verify-identity')->assertFailed();
         $this->assertDatabaseHas('audit_events', ['event' => 'employees.identity_check_failed']);
+
+        // Every identity reviewer is told in the application; nobody else (D-056).
+        $this->actingAsStaff($admin)->getJson(self::API.'/notifications')->assertJsonPath('data.0.kind', 'identity_check_failed')
+            ->assertJsonPath('data.0.details.employee_ids', [$employee->id])->assertJsonPath('data.0.details.broken', 1);
+        $this->actingAsStaff($entry)->getJson(self::API.'/notifications')->assertJsonCount(0, 'data');
     }
 
     public function test_the_fingerprint_is_keyed_and_does_not_reveal_the_number(): void

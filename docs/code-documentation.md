@@ -36,7 +36,7 @@ desktop app only (React + Electron, OD-3) and log in from approved devices (D-01
 | 5 | Documents | Done | The 13 attachments (photo, ID, family statement, certificate, …) as uploaded files instead of links, reviewed, with their history; the conduct record's document; the five counted ones in the completeness (D-049) |
 | 6 | Reports | Done | «عرض الفرد» (the file) and the three forms on screen and as PDF (D-050); «لوحة التحكم», «داش بورد الموظفين», «داش بورد الحركات» (D-051); Excel exports of the employees, the registers and the movements summary (D-052) |
 | 7 | Import and deployment | Done (7.1, 7.2) | Importing the owner's workbook: the files and the four registers, staged with every problem by line, reviewed, written whole (D-053); the on-premises deployment guide |
-| 8 | The frontend's feedback | Batch 8.1 done (items 1–7) | The desktop app's 77 requests in their order (D-055 onwards): the register tiles, the server's identity, the updates; then the security guide's applicable parts |
+| 8 | The frontend's feedback | Batches 8.1 and 8.2 done (items 1–14, item 7 left to the app team) | The desktop app's 77 requests in their order (D-055 onwards): the register tiles, the server's identity; then the security guide's applicable parts |
 | later | Integration | Deferred | The recruitment system (OD-6) |
 
 ## 3. Tech stack
@@ -408,7 +408,7 @@ signature = base64( ECDSA-P256-SHA256( payload as UTF-8 ) ), DER-encoded
 ```bash
 node tools/device-client.mjs register http://127.0.0.1:8000          # prints id and fingerprint
 node tools/device-client.mjs status   http://127.0.0.1:8000 <device-id>
-node tools/device-client.mjs login    http://127.0.0.1:8000 <device-id> admin 'Password1!'
+node tools/device-client.mjs login    http://127.0.0.1:8000 <device-id> admin '<the demo password>'
 ```
 
 ### 7.7 Login internals (`LoginStaff`)
@@ -431,7 +431,7 @@ Every failure writes `staff_login_failed` to the log with the real reason (never
 | ------ | ---- | ------- |
 | `RolesAndPermissionsSeeder` | every environment | The catalogue (upsert) and the roles' defaults when first created |
 | `SettingsSeeder` | every environment | The 28 lists' items: the workbook's while a list's table is empty; system codes ensured every run (section 9) |
-| `DevUsersSeeder` | `APP_ENV=local` only | `admin` (system administrator), `supervisor`, `manager` (general manager), `entry` and `entry.two` (data entry); password `Password1!` |
+| `DevUsersSeeder` | `APP_ENV=local` only | `admin` (system administrator), `supervisor`, `manager` (general manager), `entry` and `entry.two` (data entry); the password is `DevUsersSeeder::PASSWORD` |
 | `DevSettingsSeeder` | `APP_ENV=local` only | The workbook's sample structure (21 units) and its 2026 holidays (D-029) |
 
 Production: `php artisan migrate --force`, then `php artisan db:seed --force` (the catalogues only; re-run safe). A
@@ -675,6 +675,13 @@ the field in Arabic. A list item or unit must be active (an archived one already
 | Administrator | at once (locks) | at once | at once | yes, identity too (locks), not their own | yes |
 
 - A new file needs «الرقم الذاتي», «الرقم الوطني» and the three names (D-047; the national number: owner, 25 Nov).
+- The owner's tightened rules (1 Dec, D-056): the national number 11 to 20 digits, «رقم القيد» 1 to 10 digits, the
+  height 30 to 300 cm, in the field rules (an Arabic 422) and in the database. A server migrated before them gets the
+  database checks where no file breaks them; `php artisan employees:tighten-checks` lists the files that do and adds
+  the check once they are corrected.
+- «الرقم الذاتي» takes Arabic digits as Latin ones, as the national number does: ٧٧١ and 771 are one number (D-056).
+  A file stored before with Arabic digits: `SELECT personal_number FROM employees WHERE personal_number ~ '[٠-٩۰-۹]'`.
+- An addition is checked as a change is: a contract ending before it starts is a 422 (D-056).
 - An approved movement updates the file as a change «تطبيق حركة» (D-048).
 - Only real changes are kept; nothing changed → 422.
 - Identity lock (D-034): any identity field → `needs_identity_review`, approved by `identity.review` only, which locks
@@ -700,8 +707,8 @@ Base path `/api/v1/staff`.
 | POST | `/employees/{id}/reviews` | `employees.update` | `cycle` (monthly, quarterly, semi_annual, annual), `values` (that cycle's fields, optional), `note`. 201 |
 | POST | `/employees/{id}/identity/lock` | `identity.review` | Confirm and lock the identity (needs the three names, no identity change waiting); never undone |
 | GET | `/employees/{id}/reviews` | `employees.view` | The four cycles and every confirmation |
-| GET | `/employees/{id}/history` | `employees.view` | Approved changes newest first, a resource collection (`meta`, `links`); `field` for one field. Old and new value with display, kind, cycle, period, author, approver, time, self-approved |
-| GET | `/employee-changes` | `employees.view` | The queue: `status` (default pending, oldest first), `kind`, `employee_id`, `mine`, `needs_identity_review`. Each set with its items (approved and proposed value, display, identity) and `can_decide` |
+| GET | `/employees/{id}/history` | `employees.view` | Approved changes newest first, a resource collection (`meta`, `links`); `field` for one field. Old and new value with display, kind, cycle, period, author, approver, time, self-approved, and the import that wrote it (`import_id`, `import_file_name`) |
+| GET | `/employee-changes` | `employees.view` | The queue: `status` (default pending, oldest first), `kind`, `employee_id`, `import_id`, `mine`, `needs_identity_review`. Each set with its items (approved and proposed value, display, identity), `import_id` and `import_file_name` (null from a form; D-056) and `can_decide` |
 | GET | `/employee-changes/{id}` | `employees.view` | One set |
 | POST | `/employee-changes/{id}/approve` | `entries.review` | `note` (optional). Identity sets need `identity.review`; not one's own |
 | POST | `/employee-changes/{id}/reject` | `entries.review` | `reason` required (3 to 2,000) |
@@ -727,7 +734,7 @@ The values themselves are in the change items, not in the audit log.
 
 | Command | When (Damascus) | Does |
 | ------- | --------------- | ---- |
-| `employees:verify-identity` | 02:30 | Recomputes every locked identity's fingerprint (D-038); a mismatch is a critical log line and an audit event, and the command fails |
+| `employees:verify-identity` | 02:30 | Recomputes every locked identity's fingerprint (D-038); a mismatch is a critical log line, an audit event and an `identity_check_failed` notice to every identity reviewer, each night it stays (D-056), and the command fails |
 | `model:prune` | 03:00 | Login challenges expired for a day |
 | `sanctum:prune-expired --hours=48` | 03:10 | Tokens expired for two days |
 | `records:apply-due-movements` | 00:10 | Approved movements whose day has come update their files (D-048) |
@@ -833,7 +840,7 @@ halves and pushes the filters into the indexes (D-031).
 | PATCH | `/records/{type}/{id}` | `records.update` | `values`, `note`; 201 with the set (not for payments) |
 | DELETE | `/records/{type}/{id}` | `records.delete` | `reason` required (3 to 2,000); 201 with the set |
 | POST | `/records/{type}/batch` | `records.create` for additions, `.update` for corrections | `changes: [{action, employee_id or personal_number or record_id, values}]`, `note` |
-| GET | `/record-changes` | `records.view` | The queue: `status` (pending by default), `record_type`, `employee_id`, `mine`, `sort` (`submitted_at`, `reviewed_at`), `direction`; without the items, with `employees_count` and `employee` (`id`, `personal_number`, `full_name`) when it is one person (D-055) |
+| GET | `/record-changes` | `records.view` | The queue: `status` (pending by default), `record_type`, `employee_id`, `import_id`, `mine`, `sort` (`submitted_at`, `reviewed_at`), `direction`; without the items, with `employees_count` and `employee` (`id`, `personal_number`, `full_name`) when it is one person (D-055) |
 | GET | `/record-changes/{id}` | `records.view` | With every item: approved and proposed values and their display |
 | POST | `/record-changes/{id}/approve` | `entries.review` | `note` optional; not one's own |
 | POST | `/record-changes/{id}/reject` | `entries.review` | `reason` required (3 to 2,000); its author is notified |
@@ -869,8 +876,10 @@ morph, `data` jsonb, `read_at`), sent by `StaffNotice` subclasses inside the tra
 
 | Kind | When | To | Details |
 | ---- | ---- | -- | ------- |
-| `change_rejected` | a submission of the file or of a record, or an uploaded document, is refused | its author | `area` (employees, records, documents; for a document `change_set_id` is the upload's id), `change_set_id`, `record_type`, `employee_id`, `employee_name`, `reason`, `reviewer_name` |
+| `change_rejected` | a submission of the file or of a record, an uploaded document or an import is refused | its author (an import's uploader) | `area` (`employees`, `records`, `documents`, `imports`; for a document or an import `change_set_id` is its id), `change_set_id`, `record_type` (records), `employee_id`, `employee_name` (null for an import), `reason`, `reviewer_name`; an import adds `file_name` |
 | `contract_ending_soon` | `employees:remind-expiring-contracts`, 06:00 Damascus: contracts ending within 30 days, once per file and end date | active users with `employees.update`, not the administrator or the general manager | `employee_id`, `personal_number`, `employee_name`, `ends_on`, `days_left` |
+| `identity_check_failed` | `employees:verify-identity` finds locked identities that do not match their fingerprint (D-056) | active users with `identity.review` | `employee_ids` (at most 50), `broken`, `checked` |
+| `import_finished` | an approved import was written, or failed while written (D-053) | its uploader and its reviewer | `import_id`, `status` (`approved`, `failed`), `file_name`, `approver_name`, `failure` (`{sheet, sheet_label, line, message}` or null), `files_created`, `files_updated`, `records` (0 when it failed), `applied` (the import's full account, or null) |
 
 | Method | Path | Notes |
 | ------ | ---- | ----- |
@@ -1114,16 +1123,18 @@ import left `applying` (the server stopped while writing it). Memory: `HR_IMPORT
 
 | Method | Path | Permission | Notes |
 | ------ | ---- | ---------- | ----- |
-| GET | `/imports` | `imports.manage` or `entries.review` | «سجل الإستيراد السابق»: `status`, `mine`, paged (25), newest first |
+| GET | `/imports` | `imports.manage` or `entries.review` | «سجل الإستيراد السابق»: `status`, `mine`, paged (25), newest first; each with `counts` and `actions` |
 | POST | `/imports` | `imports.manage` | multipart: `file` (.xlsx, at most `HR_IMPORT_MAX_KB`, 20 MB), `duplicates` (skip by default, update); 201 with the import, or 422 `file` with why it is refused |
-| GET | `/imports/{id}` | `imports.manage` or `entries.review` | The import with `counts` and each sheet's `columns` (matched, computed, link, unmatched; `target`, `target_label`) |
-| GET | `/imports/{id}/rows` | `imports.manage` or `entries.review` | «معاينة البيانات»: `sheet`, `status`, `personal_number`, paged (50) by sheet and line: `line`, `status`, `action`, `cells`, `changes`, `issues` |
+| GET | `/imports/{id}` | `imports.manage` or `entries.review` | The import with `counts` (by status), `actions` (what its rows do: `create`, `update`, `add`, `correct`, `skip`; D-056), and each sheet's own `counts`, `actions` and `columns` (matched, computed, link, unmatched; `target`, `target_label`) |
+| GET | `/imports/{id}/rows` | `imports.manage` or `entries.review` | «معاينة البيانات»: `sheet`, `status`, `personal_number`, `line`, `q` (the start of the number, Arabic digits too, or part of the name; D-056), paged (50) by sheet and line: `line`, `status`, `action`, `personal_number`, `full_name` (the employees' sheet: the name its cells make; a register: the file's name, or its «اسم الموظف»), `cells`, `changes`, `issues` |
 | POST | `/imports/{id}/approve` | `entries.review` | `note`; 422 while a row is invalid; `status` becomes applying, then approved or failed |
 | POST | `/imports/{id}/reject` | `entries.review` | `reason` (3 to 2,000); the uploader is notified |
 | POST | `/imports/{id}/cancel` | the uploader | |
 
 The sidebar's `/badges` gains `reviews.imports` (waiting imports) and counts one's own in `mine.pending`. The
-notification `import_finished` (`import_id`, `status`, `file_name`, `failure`) goes to the uploader and the reviewer.
+notifications (section 12): `import_finished` to the uploader and the reviewer, with what it wrote; a refusal's
+`change_rejected` with the workbook's `file_name`. Every change set an approved import writes carries its
+`import_id` and `import_file_name`, in both review queues (filter `import_id`) and in the file's history (D-056).
 
 ### 15.6 Audit events
 
@@ -1152,7 +1163,6 @@ PostgreSQL 16), behind the owner's reverse proxy.
 | The scheduler | `app`, the s6 service `laravel-scheduler` | `php artisan schedule:work`; the five commands of section 10.6, on Damascus time. **One replica only** |
 | Start-up (`AUTORUN_ENABLED`) | `app`, before nginx and the scheduler | Waits for the database, `storage:link`, `migrate --force --seed` (the catalogues, re-run safe), `optimize` (config, routes, events, views) |
 | PostgreSQL 16 | `db` | Not published; data on the `pgdata` volume |
-| The desktop app's updates | `updates` (Alpine), the `updates` volume, read-only in `app` at `public/updates` | `docker/updates/mirror.sh` every 5 minutes: the latest GitHub release of `DESKTOP_RELEASES_REPO` (never a draft or a prerelease), its `latest.json` and the installers it names, each checked against the release's size and SHA-256; `latest.json` pointed at `APP_URL/updates` and written last; earlier installers removed a day later. nginx serves `/updates/` as static files, without a token (D-055) |
 | Storage | the `storage` volume on `/var/www/html/storage` | Documents (`app/documents`), the daily logs (`logs`, never deleted, D-039), file sessions, mPDF's cache |
 
 The cache, the throttles and the scheduler's locks are in the database (`CACHE_STORE=database`, the `cache` table).
@@ -1171,8 +1181,6 @@ would bring development values (`LOG_LEVEL=debug`, `QUEUE_CONNECTION=database`) 
 | `HR_IDENTITY_HASH_KEY` | yes | The identity fingerprint key (D-038), e.g. `openssl rand -base64 32`, once. **Lost or changed, every locked identity reads as broken** |
 | `DB_PASSWORD` | yes | The database user's password (`DB_USERNAME`, default `hr`; `DB_DATABASE`, default `hr`) |
 | `TRUSTED_PROXIES` | behind a proxy | The proxy's address or range as the container sees it (e.g. `172.16.0.0/12` for a proxy on the Docker network), or `*` when port 8082 is reachable by the proxy alone (bound to `127.0.0.1` or firewalled). Unset, everybody shares the proxy's address: one login throttle (30 a minute) for the whole staff, and the proxy's address in the audit log and the failed-login lines |
-| `DESKTOP_RELEASES_REPO` | for updates | The desktop app's repository, `owner/name`. Unset: the `updates` service mirrors nothing and `/updates/latest.json` answers 404, which the app treats as no update |
-| `DESKTOP_RELEASES_TOKEN` | no | A read-only GitHub token (contents: read) for a private repository, or above GitHub's 60 requests an hour per address |
 | `LOG_LEVEL` | no | `warning` (default): failed logins (`staff_login_failed`) and errors are written; the audit's `info` lines are not, the audit table being the record (D-039) |
 
 `APP_LOCALE` and `APP_FALLBACK_LOCALE` are fixed to `ar` in `compose.yaml`: `lang/en` lacks the documents', reports'
@@ -1231,7 +1239,7 @@ team uses a development copy.
 ## 17. Testing
 
 `php artisan test` (PostgreSQL database `hr_test`, `RefreshDatabase`, the catalogues seeded through
-`DatabaseSeeder` for every test; the field guide's per-request cache cleared): **197 tests**. Fixed device keys in `tests/Support/TestDeviceKeys.php` (D-020); helpers in
+`DatabaseSeeder` for every test; the field guide's per-request cache cleared): **201 tests**. Fixed device keys in `tests/Support/TestDeviceKeys.php` (D-020); helpers in
 `tests/Support/StaffTestHelpers.php` (`staffUser($role)`, `admin()`, `pendingDevice()`, `approvedDevice()`,
 `loginThrough()` (challenge and signed login through the API), `actingAsStaff()`).
 
@@ -1246,12 +1254,13 @@ team uses a development copy.
 | `Feature/RequestConventionsTest` | Arabic 401, 403, 404 and 429 (with `Retry-After`), Arabic validation messages, all without `\u` escapes; the database session in UTC |
 | `Feature/Identity/ServerInfoTest` | The system, its API version and its modules without a token; its own rate limit, apart from the login's (D-055) |
 | `Feature/Records/RegisterSummaryTest` | The attendance tiles with the month before and without a waiting month; conduct by the kinds' codes and the cases under investigation; debts with the paid share, the overdue and the creditors; no tiles for the movements (D-055) |
+| `Feature/Employees/TightenedChecksTest` | The owner's tightened national number, «رقم القيد» and height refused in Arabic, «رقم القيد» in Arabic digits stored in Latin; a server migrated before: the check waits while a file breaks it, the command lists it, and adds the check once it is corrected (D-056) |
 | `Feature/TrustedProxiesTest` | The forwarded address ignored without a trusted proxy, taken from a trusted one, ignored from a caller outside the trusted range (D-054) |
 | `Feature/Settings/LookupListTest` | The 28 lists, each in its own table, seeded in order with their system codes; the same word in two lists is two rows; everybody reads, the supervisor and the administrator change; added at the end and audited; duplicates by search key (and per list); rename and move; archive, restore (archived duplicate restored, not added); system items renamed, never archived (API and the table's CHECK); an id of another list or an unknown list is 404; reorder all active items; the seeder keeps the managers' changes and restores a missing code |
 | `Feature/Settings/OrgUnitTest` | Six levels with paths and the seventh refused; sibling names unique, cousins free; archive after the children, restore under an active parent; rename; the database trigger (level, root, archive with children, move); data entry reads only |
 | `Feature/Settings/HolidayAndWorkSettingsTest` | Days with both ends, by year; correct and delete (204); ends before start and longer than a year refused; the workbook's branch settings from the start (Friday and Saturday off); changes with their rules (the days off follow the working days, no day twice), each change audited, the same value recording nothing; only settings managers change |
-| `Feature/Employees/EmployeeReviewFlowTest` | Data entry adds: an empty pending file with the values beside it, named from its addition with its counts null (D-055), out of the lists, approved by the supervisor; the administrator adds at once, the supervisor and the general manager cannot add; a change beside the approved value until approved, then history; the supervisor's update at once and logged; refusal needs a reason, withdrawal is the author's; data entry does not approve, nobody approves their own; a stale set is refused; values checked with Arabic field names (dates, ranges, phone, archived and unknown items, unknown fields, contract order, nothing changed); unique national number in the file and in the queue; names required; the history cannot be rewritten (items, decided sets); the general manager reads only |
-| `Feature/Employees/IdentityLockTest` | A locked identity changed by nobody (every role, three fields); the database refuses it, never unlocks, never touches the fingerprint, other fields stay changeable; an empty identity field filled once by the administrator's approval (fingerprint renewed, intact), then locked; the supervisor's approval does not lock, approving an identity change does; the lock action is the administrator's, once; a change waiting when the identity is locked is refused at approval; the administrator approving a new file locks it; the fingerprint catches a change made around the trigger (`employees:verify-identity` fails, audit event); the fingerprint is keyed and does not reveal the number |
+| `Feature/Employees/EmployeeReviewFlowTest` | Data entry adds: an empty pending file with the values beside it, named from its addition with its counts null (D-055), out of the lists, approved by the supervisor; the administrator adds at once, the supervisor and the general manager cannot add; a change beside the approved value until approved, then history; the supervisor's update at once and logged; refusal needs a reason, withdrawal is the author's; data entry does not approve, nobody approves their own; a stale set is refused; values checked with Arabic field names (dates, ranges, phone, archived and unknown items, unknown fields, contract order, nothing changed); unique national number in the file and in the queue; names required; the history cannot be rewritten (items, decided sets); the general manager reads only; an addition's contract order refused in Arabic, «الرقم الذاتي» one number in any digits (D-056) |
+| `Feature/Employees/IdentityLockTest` | A locked identity changed by nobody (every role, three fields); the database refuses it, never unlocks, never touches the fingerprint, other fields stay changeable; an empty identity field filled once by the administrator's approval (fingerprint renewed, intact), then locked; the supervisor's approval does not lock, approving an identity change does; the lock action is the administrator's, once; a change waiting when the identity is locked is refused at approval; the administrator approving a new file locks it; the fingerprint catches a change made around the trigger (`employees:verify-identity` fails, audit event); the fingerprint is keyed and does not reveal the number; identity reviewers told of a broken fingerprint (D-056) |
 | `Feature/Employees/CycleReviewTest` | Confirmed once per period, counts when approved (due date, history); without changes and only the cycle's fields; overdue again after the window (and the list filter); the four periods |
 | `Feature/Employees/EmployeeFileTest` | The guide (125 fields and the 13 documents, sections, cycles, lists, 72 counted, the identity fields); completeness of 73; completeness and missing by cycle follow the definitions (settings managers only); age, service years, contract days left for today in Damascus; the workbook's warnings; list search (spellings, Arabic digits, numbers), unit and sub-units, contract, completeness, pending, sort; a unit with people is not archived; the definitions' flags survive reseeding |
 | `Feature/Records/RecordReviewFlowTest` | Data entry adds: nothing in the record until approved, the id chosen at submission, author and approver kept, audit; a correction waits beside the approved value, the supervisor's applies at once, the history; the supervisor neither adds nor removes (also in a batch), the general manager reads only; a removal needs a reason, marks the record, lists it with `deleted=1`; the database refuses deleting a record, changing a removed one and rewriting the history; nobody approves their own, a refusal needs a reason, the author withdraws; a stale correction is refused; the queue by employee and kind |
@@ -1266,8 +1275,8 @@ team uses a development copy.
 | `Feature/Documents/DocumentTest` | The 14 kinds and the five counted; data entry's upload waits (stored by its id, the queue, the badges), the supervisor approves and the completeness follows; a reviewer's upload replaces the current file, the old one superseded and readable, the same content refused; a refusal needs a reason, purges the content, tells the uploader, 410 on download; the uploader alone withdraws; the type from the content, the size limit; the administrator alone removes, with a reason; the download's headers and its security log, `documents.view` needed; a conduct record's document on its record; a document's ✔ from the guide; the database refuses deleting or changing an upload |
 | `Feature/Reports/DashboardTest` | `reports.view` only; the overview's tiles, job statuses with their share, contracts, missing fields, a unit with or without its sub-units, contracts ending soon and files behind on their reviews; the employees dashboard's groups, tiles by item (a renamed item keeps its tile, an added one gets one), its filters, ages, salaries, «طالب حالياً»; the movements dashboard for a year and a month, each leave type, the net, conduct and absence, the chosen employee; one row per file with the year's leave balance and its rating, sorted by the net |
 | `Feature/Reports/FormAndExportTest` | The three forms with the approved values as people read them (a waiting change not printed), the attachments' rows, the status report's year and latest records, the PDF of each (logged), no form for a file not approved; the employees export (every field, a formula kept as text, the list's filters, logged with its rows), a register's and the movements summary's exports, data entry not exporting |
-| `Feature/Imports/ImportTest` | Each sheet's columns matched by title (computed, link, unmatched); every row staged with its line and problems: a value not in its list, a unit not in the structure, a bad national number, a contract out of order, not yes / no, a number twice in the file, another file's national number, a likely duplicate, «مسرح» without its date, a phone typed as a number, a stored employee skipped with its differences, a new file without a name, a review date in the future; a register's unknown or invalid employee, a list value in another spelling, a typed day count, an identical line, a name that differs, a movement as history, a formula-only line ignored; no approval while a row is invalid. An approved import writes the files (identity not locked), their reviews, the movements (taken, the file unchanged) and attendance as change sets of the import, uploader and reviewer kept, rows know what they made, the uploader told, the log; the same file twice refused; update mode corrects a file and a month but never a locked identity, and finds nothing to do the second time; refusals of the whole file (not .xlsx, macros, no known sheet, missing columns, no row); who uploads, reviews, cancels, sends back (notified); a row refused when written rolls everything back and names its line; the tables keep their history |
-| `Unit/ArabicTextTest`, `Unit/BusinessDayTest` | Digits, search key; the next Damascus midnight, a day's UTC bounds |
+| `Feature/Imports/ImportTest` | Each sheet's columns matched by title (computed, link, unmatched); every row staged with its line and problems: a value not in its list, a unit not in the structure, a bad national number, a contract out of order, not yes / no, a number twice in the file, another file's national number, a likely duplicate, «مسرح» without its date, a phone typed as a number, a stored employee skipped with its differences, a new file without a name, a review date in the future; a register's unknown or invalid employee, a list value in another spelling, a typed day count, an identical line, a name that differs, a movement as history, a formula-only line ignored; no approval while a row is invalid. An approved import writes the files (identity not locked), their reviews, the movements (taken, the file unchanged) and attendance as change sets of the import, uploader and reviewer kept, rows know what they made, the uploader told, the log; the same file twice refused; update mode corrects a file and a month but never a locked identity, and finds nothing to do the second time; refusals of the whole file (not .xlsx, macros, no known sheet, missing columns, no row); who uploads, reviews, cancels, sends back (notified); a row refused when written rolls everything back and names its line; the tables keep their history; what an import's rows do, per sheet; each row's name; rows found by line, number or name; the import named on every change it wrote, in both queues and the history; the notices' file name and totals (D-056) |
+| `Unit/ArabicTextTest`, `Unit/BusinessDayTest` | Digits, search key; the next Damascus midnight, a day's UTC bounds; days and years by calendar date on the edge days, at three hours of the Damascus day (D-056) |
 
 API documentation check: `php artisan scramble:analyze` must report no warnings. Code style: `./vendor/bin/pint`.
 
@@ -1317,4 +1326,5 @@ console approval, signed login, a call with the token, the audit log.
 | 6 | The forms, the dashboards and the exports. The three printed sheets of an employee as rows for the screen and as an A4 PDF from the server, logged (D-050). «لوحة التحكم» with its contracts and review lists, «داش بورد الموظفين» with a tile for every list item (renames and additions followed), «داش بورد الحركات» with its per-employee summary, all in SQL over the approved files and kept records (D-051). Streamed Excel exports of the employees, the registers and the summary, text never a formula, logged with filters and rows (D-052). mPDF and OpenSpout added. OD-26 answered (no period filter, no «complete» attendance); the import's scope is OD-27. A movement type's code read once (the register's pages were one query a movement). 181 tests |
 | 7.1 | The import (D-053; OD-27 answered: the files and the four registers, each if present). The workbook's sheets found by name and their columns by title; every row staged with its line, its status («صالحة», «تحتاج مراجعة», «غير صالحة», «مستبعدة») and each problem in Arabic: values, lists, units, numbers twice or taken, likely duplicates, locked identities, the registers' employees and rules, what differs from what is stored; skip or update for what is stored; the whole file refused when it is not an .xlsx, holds macros, was imported, or lacks a column. Reviewed (`entries.review`), never approved with an invalid row, written after the response in one transaction as the files' and registers' own change sets marked with the import; imported identities not locked, imported movements taken without changing the files; `imports:apply`. A change set's items in one insert; an import's records without savepoints. 189 tests |
 | 7.2 | The owner's Docker deployment reviewed and completed (D-054): Arabic fixed in `compose.yaml` and `phpunit.xml`; the catalogues seeded on every start; the reverse proxy trusted by address (`TRUSTED_PROXIES`, `config/trustedproxy.php`); no queue; no uploaded files or test disks in the image; the deployment guide (section 16): variables, first installation, backups and restore, the proxy's TLS, body size and timeout, upgrades. 192 tests |
-| 8.1 | The frontend's items 1 to 7 (D-055): Arabic by default in `config/app.php` and `.env.example`; a file not yet approved named from its addition, its counts null; `GET /records/{type}/summary` for the attendance, conduct and debt tiles; codes for «تنويه» and the three later conduct statuses; the records queue's `employee` and `employees_count`; the public `GET /server` with the modules; the `updates` service mirroring the desktop app's releases to `/updates/`. 197 tests |
+| 8.1 | The frontend's items 1 to 7 (D-055): Arabic by default in `config/app.php` and `.env.example`; a file not yet approved named from its addition, its counts null; `GET /records/{type}/summary` for the attendance, conduct and debt tiles; codes for «تنويه» and the three later conduct statuses; the records queue's `employee` and `employees_count`; the public `GET /server` with the modules. Item 7 (the desktop app's updates) is the app team's. 197 tests |
+| 8.2 | The frontend's items 8 to 14 and the Employees review's fixes (D-056): each staged row's `full_name` (a new `import_rows` column, frozen by the guard with the row's action, number and changes); `actions` on an import and each sheet; `import_id` and `import_file_name` on both change set resources and the history, an `import_id` filter on both queues; `line` and `q` on the staged rows; the workbook's `file_name` in a refused import's notice and the written totals in `import_finished`; every notification kind documented; «الرقم الذاتي» in Arabic digits taken as Latin; ages, contract days and cycle days counted by calendar date (`BusinessDay::daysBetween`, `yearsBetween`); an addition's contract order checked; a broken fingerprint told to the identity reviewers (`identity_check_failed`); the owner's tightened checks in the field rules, and on servers migrated before them (`employees:tighten-checks`). Item 7 reverted (the app team's). 201 tests |
