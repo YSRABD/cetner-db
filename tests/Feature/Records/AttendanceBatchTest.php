@@ -29,6 +29,15 @@ class AttendanceBatchTest extends TestCase
 
         $this->assertSame(0, EmployeeAttendance::query()->count());
 
+        // The queue says how many people a submission is about, and names one when it is one (feedback item 4).
+        $alone = $this->postJson(self::API.'/records/attendance/batch', ['changes' => [$this->month($a->id, 19, 4)]])->assertCreated()
+            ->assertJsonPath('data.employees_count', 1)->assertJsonPath('data.employee.id', $a->id)->json('data.id');
+        $queue = collect($this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->getJson(self::API.'/record-changes')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame(3, $queue[$set]['employees_count']);
+        $this->assertNull($queue[$set]['employee']);
+        $this->assertSame(1, $queue[$alone]['employees_count']);
+        $this->assertSame(['id' => $a->id, 'personal_number' => $a->personal_number, 'full_name' => $a->fullName()], $queue[$alone]['employee']);
+
         $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/record-changes/{$set}/approve")->assertOk();
         $this->assertSame(3, EmployeeAttendance::query()->count());
         $this->getJson(self::API.'/records/attendance?year=2026&month=3&high_absence=1')->assertJsonCount(1, 'data')

@@ -70,10 +70,10 @@ class RecordRulesTest extends TestCase
             ->assertJsonPath('data.0.computed.days', 5)->assertJsonPath('data.0.approved_by', null);
 
         // An archived item is no longer offered (an item without a code: coded items are never archived).
-        $notice = $this->itemId('conduct_type', 'تنويه');
-        ListItem::queryFor('conduct_type')->whereKey($notice)->update(['archived_at' => now()]);
-        $this->postJson(self::API.'/records/conduct', ['employee_id' => $employee->id, 'values' => ['occurred_on' => '2026-04-01', 'conduct_type_id' => $notice]])
-            ->assertUnprocessable()->assertJsonValidationErrors(['values.conduct_type_id' => __('records.list_item_unavailable', ['field' => 'نوع السجل'])]);
+        $other = $this->itemId('debt_type', 'أخرى');
+        ListItem::queryFor('debt_type')->whereKey($other)->update(['archived_at' => now()]);
+        $this->postJson(self::API.'/records/debts', ['employee_id' => $employee->id, 'values' => ['amount' => 100, 'debt_type_id' => $other]])
+            ->assertUnprocessable()->assertJsonValidationErrors(['values.debt_type_id' => __('records.list_item_unavailable', ['field' => 'نوع الدين'])]);
     }
 
     public function test_records_are_entered_for_approved_files_only(): void

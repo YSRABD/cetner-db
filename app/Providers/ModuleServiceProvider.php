@@ -33,9 +33,28 @@ class ModuleServiceProvider extends ServiceProvider
     }
 
     /**
+     * The modules this server runs, as the public server endpoint names them (feedback items 5 and 6): a client
+     * offers a module's screens only where the module is here.
+     *
+     * @return list<string> lower case, e.g. `employees`, `imports`
+     */
+    public static function names(): array
+    {
+        return array_map('strtolower', array_keys(self::discover()));
+    }
+
+    /**
      * @return array<string, string> module name => absolute path
      */
     private function modules(): array
+    {
+        return self::discover();
+    }
+
+    /**
+     * @return array<string, string> module name => absolute path
+     */
+    private static function discover(): array
     {
         $modules = [];
 

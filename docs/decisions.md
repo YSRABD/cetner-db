@@ -1027,6 +1027,51 @@ Template at the end of this file.
 
 ---
 
+## 11. The frontend's feedback (Step 8)
+
+The desktop app team's list of what the app needs from the backend (`backend-feedback.md`, 77 items checked against
+`6ae7476`), worked through in its order. Each batch names the items it closes.
+
+### D-055 Batch 8.1: what users saw broken (items 1 to 7)
+
+- **Status:** Accepted (1 Dec)
+- **Decision:**
+  - **Arabic by default (item 1):** `config/app.php` and `.env.example` default both locales to `ar`, as
+    `compose.yaml` already fixes them (D-054). A server set up from the README answers in Arabic.
+  - **A file not yet approved is named from its addition (item 2):** it holds nothing until approved
+    (`employees_unapproved_file_is_empty`), so `full_name`, `personal_number` (and, in the list, `national_number`)
+    are read from its addition's change set (`AdditionValues`, one query for the page). Its completeness,
+    `completeness_filled`, the list's `missing_count` are `null` and `missing_fields` empty: nothing is counted
+    before approval. `completeness_counted` stays the total.
+  - **A register's tiles (item 3):** `GET /records/{type}/summary` for attendance, conduct and debts takes the
+    register's filters and counts the approved records only (D-041), one query per figure group
+    (`RegisterSummary`). Attendance: records, employees, the average planned days and the planned hours (that
+    average times the branch's daily hours), the attendance rate, the same filters a month earlier when one month
+    is selected, the records over the absence threshold, the employees without an absent day. Conduct: the count of
+    each kind, three groups by code (thanks and commendations, notices and warnings, penalties and violations), the
+    commendations' share, the cases under investigation. Debts: total, paid, the collection rate, what is left,
+    the overdue, the creditors. Rates are ratios 0 to 1, as `absence_rate`; money is text with two decimals.
+  - **Codes for the rest of the conduct items (part of item 19):** «تنويه» is `commendation`; the statuses after
+    «قيد التحقيق» are `decided`, `executed`, `archived`. The seeder gives an existing item its code (D-025), so a
+    deployed server gets them at its next start; a coded item is never archived.
+  - **The records queue names its employee (item 4):** each set gives `employees_count` and, when it is one person,
+    `employee` (`id`, `personal_number`, `full_name`); two queries for a page of the queue.
+  - **Which system answers here (items 5 and 6):** `GET /api/v1/staff/server`, without a token, with its own limit
+    (60 a minute per address): `{system: "hr", name, api_version: 1, modules: [...]}`. The modules are the folders
+    under `app/Modules`, lower case, so a module arrives in the list with its routes, never before.
+  - **The desktop app's updates (item 7):** an `updates` service in `compose.yaml` mirrors the app's latest GitHub
+    release (never a draft or a prerelease) every 5 minutes into a volume the app container serves read-only at
+    `/updates/`. It publishes only a release whose `latest.json` names installers the release has, each checked
+    against the release's size and SHA-256, points `latest.json` at this server, and writes it last. The installers'
+    signatures are the app's to check (its updater key). `DESKTOP_RELEASES_REPO` names the repository; unset,
+    nothing is mirrored.
+- **Rejected:** a completeness for a waiting file computed from its proposed values (it would count fields nobody
+  approved, and look like the file's); a tiles endpoint for movements and payments (not asked; their registers
+  count with `meta.total`); serving the updates through Laravel (static files need no PHP, and nginx serves them
+  even while the application starts); an upload to the server by hand.
+
+---
+
 ## Open questions
 
 | ID | Question | Status |

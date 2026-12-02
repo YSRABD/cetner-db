@@ -26,18 +26,25 @@ class EmployeeSummaryResource extends JsonResource
     /** @var array<string, string> employee id => what is left of their debts */
     public static array $debts = [];
 
+    /** @var array<string, array{personal_number: ?string, national_number: ?string, full_name: ?string}> files not yet approved => who their addition names */
+    public static array $additions = [];
+
     public function toArray(Request $request): array
     {
         $labels = self::$labels ??= new ValueLabels;
         $reviews = self::$reviews[$this->id] ?? [];
+        $active = $this->isActive();
+        // A file not yet approved holds nothing: who it is about comes from its addition (feedback item 2).
+        $addition = $active ? [] : (self::$additions[$this->id] ?? []);
 
         return [
             'id' => $this->id,
             'file_status' => $this->file_status->value,
             'file_status_label' => $this->file_status->label(),
-            'personal_number' => $this->personal_number,
-            'national_number' => $this->national_number,
-            'full_name' => $this->fullName(),
+            /** The approved values; for a file not yet approved, those its addition proposes. */
+            'personal_number' => $addition['personal_number'] ?? $this->personal_number,
+            'national_number' => $addition['national_number'] ?? $this->national_number,
+            'full_name' => $addition['full_name'] ?? $this->fullName(),
             'identity_locked' => $this->identity_locked_at !== null,
             /** `{id, name_ar, archived}`, name_ar being the unit's path (the register's «جهة العمل الحالية»). */
             'org_unit' => $labels->ref('org_unit_id', $this->org_unit_id),
@@ -48,8 +55,9 @@ class EmployeeSummaryResource extends JsonResource
             'application_date' => $this->activated_at?->setTimezone(config('hr.timezone'))->format('Y-m-d'),
             'contract_ends_on' => $this->contract_ends_on?->format('Y-m-d'),
             'contract_days_left' => EmployeeComputed::contractDaysLeft($this->resource),
-            'completeness' => (float) $this->completeness,
-            'missing_count' => array_sum(array_map('count', $this->missing_fields ?? [])),
+            /** Null until the file is approved, as is `missing_count`: nothing is counted before. */
+            'completeness' => $active ? (float) $this->completeness : null,
+            'missing_count' => $active ? array_sum(array_map('count', $this->missing_fields ?? [])) : null,
             /** @var list<string> */
             'overdue_cycles' => array_keys(array_filter($reviews, fn ($r) => $r['overdue'])),
             'pending_changes' => self::$pending[$this->id] ?? 0,

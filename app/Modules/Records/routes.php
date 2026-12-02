@@ -3,6 +3,7 @@
 use App\Modules\Records\Http\Controllers\EmployeeRecordsController;
 use App\Modules\Records\Http\Controllers\RecordChangeController;
 use App\Modules\Records\Http\Controllers\RecordController;
+use App\Modules\Records\Support\RegisterSummary;
 use Illuminate\Support\Facades\Route;
 
 // Under /api/v1/staff (ModuleServiceProvider). `{type}`: movements, attendance, conduct, debts, payments.
@@ -13,6 +14,7 @@ Route::middleware(['auth:staff', 'staff.active'])->group(function () {
         Route::get('records/attendance/planned-days', [EmployeeRecordsController::class, 'plannedDays']);
         Route::get('records/{type}/fields', [RecordController::class, 'fields'])->whereIn('type', $types);
         Route::get('records/{type}', [RecordController::class, 'index'])->whereIn('type', $types);
+        Route::get('records/{type}/summary', [RecordController::class, 'summary'])->whereIn('type', RegisterSummary::TYPES);
         Route::get('records/{type}/{record}', [RecordController::class, 'show'])->whereIn('type', $types)->whereUuid('record');
         Route::get('records/{type}/{record}/history', [RecordController::class, 'history'])->whereIn('type', $types)->whereUuid('record');
         Route::get('employees/{employee}/records/summary', [EmployeeRecordsController::class, 'summary'])->whereUuid('employee');

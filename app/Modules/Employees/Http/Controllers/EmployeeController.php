@@ -18,6 +18,7 @@ use App\Modules\Employees\Http\Resources\EmployeeSummaryResource;
 use App\Modules\Employees\Http\Resources\HistoryItemResource;
 use App\Modules\Employees\Models\Employee;
 use App\Modules\Employees\Models\EmployeeChangeItem;
+use App\Modules\Employees\Support\AdditionValues;
 use App\Modules\Employees\Support\EmployeeQuery;
 use App\Modules\Employees\Support\ReviewStatus;
 use App\Modules\Employees\Support\ValueLabels;
@@ -52,6 +53,9 @@ class EmployeeController extends Controller
             ->groupBy('employee_id')->selectRaw('employee_id, count(*) as pending')
             ->pluck('pending', 'employee_id')->map(fn ($n) => (int) $n)->all();
         EmployeeSummaryResource::$debts = DebtTotals::remaining($ids);
+        EmployeeSummaryResource::$additions = AdditionValues::forMany(
+            $page->getCollection()->reject(fn (Employee $e) => $e->isActive())->pluck('id')->all(),
+        );
 
         return EmployeeSummaryResource::collection($page);
     }
