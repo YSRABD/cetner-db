@@ -11,7 +11,7 @@ use Illuminate\Database\Seeder;
 /** Local only: one account per role, password `Password1!` (never in production). */
 class DevUsersSeeder extends Seeder
 {
-    public const PASSWORD = 'Password1!';
+    public const PASSWORD = 'GdZuad6Hfnr8KJDi';
 
     private const USERS = [
         ['admin', 'مدير', 'النظام', '100001', StaffRole::SystemAdmin],

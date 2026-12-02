@@ -14,7 +14,7 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class RecordChangeController extends Controller
 {
-    /** The records' review queue (pending by default), oldest first; without the changes themselves. */
+    /** The records' review queue (pending by default), oldest first; without the changes themselves, with whom they are about. */
     public function index(RecordChangeIndexRequest $request): AnonymousResourceCollection
     {
         $f = $request->validated();
@@ -30,6 +30,8 @@ class RecordChangeController extends Controller
             ->orderBy($f['sort'] ?? ($status === 'pending' ? 'submitted_at' : 'reviewed_at'), $f['direction'] ?? ($status === 'pending' ? 'asc' : 'desc'))
             ->orderBy('id')
             ->paginate((int) ($f['per_page'] ?? 25))->withQueryString();
+
+        RecordChangeSetResource::prepareEmployees($sets->getCollection());
 
         return RecordChangeSetResource::collection($sets);
     }

@@ -43,10 +43,22 @@ class EmployeeReviewFlowTest extends TestCase
             ->assertJsonPath('data.file_status', 'pending')
             ->assertJsonPath('data.fields.national_number.value', null)
             ->assertJsonPath('data.fields.national_number.pending.0.value', '05551234567')
-            ->assertJsonPath('data.fields.gender_id.pending.0.display', 'ذكر');
+            ->assertJsonPath('data.fields.gender_id.pending.0.display', 'ذكر')
+            // Who it is about comes from the addition; nothing is counted before approval (feedback item 2).
+            ->assertJsonPath('data.full_name', 'سامر خالد العلي')
+            ->assertJsonPath('data.personal_number', fn ($n) => $n !== null)
+            ->assertJsonPath('data.completeness', null)
+            ->assertJsonPath('data.completeness_filled', null)
+            ->assertJsonPath('data.completeness_counted', 73)
+            ->assertJsonPath('data.missing_fields', []);
 
         $this->getJson(self::API.'/employees')->assertJsonCount(0, 'data');
-        $this->getJson(self::API.'/employees?file_status=pending')->assertJsonCount(1, 'data');
+        $this->getJson(self::API.'/employees?file_status=pending')->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.full_name', 'سامر خالد العلي')
+            ->assertJsonPath('data.0.national_number', '05551234567')
+            ->assertJsonPath('data.0.personal_number', fn ($n) => $n !== null)
+            ->assertJsonPath('data.0.completeness', null)
+            ->assertJsonPath('data.0.missing_count', null);
 
         $supervisor = $this->staffUser(StaffRole::Supervisor);
         $this->actingAsStaff($supervisor)->getJson(self::API.'/employee-changes')->assertOk()

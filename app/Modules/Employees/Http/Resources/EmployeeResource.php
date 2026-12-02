@@ -6,6 +6,7 @@ use App\Modules\Documents\Support\DocumentSlots;
 use App\Modules\Employees\Enums\ChangeSetStatus;
 use App\Modules\Employees\Enums\Cycle;
 use App\Modules\Employees\Models\Employee;
+use App\Modules\Employees\Support\AdditionValues;
 use App\Modules\Employees\Support\EmployeeComputed;
 use App\Modules\Employees\Support\EmployeeDerived;
 use App\Modules\Employees\Support\EmployeeWarnings;
@@ -56,12 +57,18 @@ class EmployeeResource extends JsonResource
         }
 
         $reviews = $this->isActive() ? ReviewStatus::of($this->id) : [];
+        // A file not yet approved holds nothing: who it is about comes from its addition (feedback item 2).
+        $addition = $this->isActive() ? null : AdditionValues::of($this->id);
+        $missing = $this->isActive() ? collect($this->missing_fields ?? []) : null;
 
         return [
             'id' => $this->id,
             'file_status' => $this->file_status->value,
             'file_status_label' => $this->file_status->label(),
-            'full_name' => $this->fullName(),
+            /** The approved name; for a file not yet approved, the name its addition proposes. */
+            'full_name' => $addition['full_name'] ?? $this->fullName(),
+            /** The approved «الرقم الذاتي»; for a file not yet approved, the one its addition proposes. */
+            'personal_number' => $addition['personal_number'] ?? $this->personal_number,
             'created_at' => $this->created_at?->toIso8601String(),
             'activated_at' => $this->activated_at?->toIso8601String(),
             /** «تاريخ التقديم»: the day the file was approved (owner, 25 Nov), a Damascus date. */
@@ -104,12 +111,13 @@ class EmployeeResource extends JsonResource
                 /** Of the 13 attachments («الوثائق والمرفقات»), how many have a current approved file (D-049). */
                 'documents_attached' => DocumentSlots::attachedCount($this->id),
             ],
-            'completeness' => (float) $this->completeness,
-            /** The banner's «61 / 73»: counted fields filled, and counted fields (the unit counts as levels 1 and 2). */
-            'completeness_filled' => EmployeeDerived::countedTotal() - collect($this->missing_fields ?? [])->sum(fn ($keys) => count($keys)),
+            /** Null until the file is approved: its values wait in its addition, and nothing is counted yet. */
+            'completeness' => $missing === null ? null : (float) $this->completeness,
+            /** The banner's «61 / 73»: counted fields filled (null until approved), and counted fields (the unit counts as levels 1 and 2). */
+            'completeness_filled' => $missing === null ? null : EmployeeDerived::countedTotal() - $missing->sum(fn ($keys) => count($keys)),
             'completeness_counted' => EmployeeDerived::countedTotal(),
-            /** Counted fields still empty, by cycle. */
-            'missing_fields' => collect($this->missing_fields ?? [])->map(fn ($keys, $cycle) => [
+            /** Counted fields still empty, by cycle; empty until the file is approved. */
+            'missing_fields' => ($missing ?? collect())->map(fn ($keys, $cycle) => [
                 'cycle' => $cycle,
                 'cycle_label' => Cycle::from($cycle)->label(),
                 'count' => count($keys),

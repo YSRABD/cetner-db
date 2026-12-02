@@ -66,6 +66,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('device-register', fn (Request $request) => Limit::perHour(20)->by('register:'.$request->ip()));
 
         RateLimiter::for('device-status', fn (Request $request) => Limit::perMinute(30)->by('status:'.$request->ip()));
+        RateLimiter::for('server-info', fn (Request $request) => Limit::perMinute(60)->by('server:'.$request->ip()));
     }
 
     /** D-021 */

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Records\Http\Resources;
 
+use App\Modules\Employees\Models\Employee;
 use App\Modules\Identity\Http\Resources\StaffUserSummaryResource;
 use App\Modules\Records\Actions\DecideRecordChangeSet;
 use App\Modules\Records\Models\RecordChangeItem;
@@ -10,6 +11,7 @@ use App\Modules\Records\Support\RecordCatalogue;
 use App\Modules\Records\Support\RecordLabels;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -31,6 +33,10 @@ class RecordChangeSetResource extends JsonResource
             'status' => $this->status->value,
             'status_label' => $this->status->label(),
             'items_count' => $this->items_count,
+            /** How many employees its changes are about (feedback item 4). */
+            'employees_count' => $this->employeesCount(),
+            /** The employee, when every change is about the same one; null when they are about several. */
+            'employee' => $this->soleEmployee(),
             'note' => $this->note,
             'submitted_by' => new StaffUserSummaryResource($this->submitter),
             'submitted_at' => $this->submitted_at->toIso8601String(),
@@ -76,6 +82,58 @@ class RecordChangeSetResource extends JsonResource
                 ], $keys),
             ];
         })->values()->all();
+    }
+
+    /**
+     * For a page of the queue: each set's number of employees and, when one, who (feedback item 4). Two queries
+     * for the page, whatever its size. A set shown with its items reads them from there instead.
+     *
+     * @param  iterable<RecordChangeSet>  $sets
+     */
+    public static function prepareEmployees(iterable $sets): void
+    {
+        $sets = collect($sets);
+
+        if ($sets->isEmpty()) {
+            return;
+        }
+
+        $counts = DB::table('record_change_items')->whereIn('change_set_id', $sets->pluck('id'))
+            ->groupBy('change_set_id')
+            ->selectRaw('change_set_id, count(DISTINCT employee_id) AS employees, min(employee_id::text) AS employee_id')
+            ->get()->keyBy('change_set_id');
+        $sole = $counts->where('employees', 1)->pluck('employee_id')->unique()->values();
+        $employees = Employee::query()->whereIn('id', $sole)->get(['id', 'personal_number', 'first_name', 'father_name', 'family_name'])->keyBy('id');
+
+        foreach ($sets as $set) {
+            $row = $counts->get($set->id);
+            $set->setAttribute('employees_count', (int) ($row->employees ?? 0));
+            $set->setRelation('soleEmployee', $row !== null && (int) $row->employees === 1 ? $employees->get($row->employee_id) : null);
+        }
+    }
+
+    private function employeesCount(): int
+    {
+        return $this->relationLoaded('items')
+            ? $this->items->pluck('employee_id')->unique()->count()
+            : (int) $this->getAttribute('employees_count');
+    }
+
+    /** @return ?array{id: string, personal_number: ?string, full_name: ?string} */
+    private function soleEmployee(): ?array
+    {
+        if ($this->relationLoaded('items')) {
+            $employees = $this->items->pluck('employee')->filter()->unique('id');
+            $employee = $employees->count() === 1 && $this->employeesCount() === 1 ? $employees->first() : null;
+        } else {
+            $employee = $this->relationLoaded('soleEmployee') ? $this->getRelation('soleEmployee') : null;
+        }
+
+        return $employee === null ? null : [
+            'id' => $employee->id,
+            'personal_number' => $employee->personal_number,
+            'full_name' => $employee->fullName(),
+        ];
     }
 
     private function allowed(callable $check): bool

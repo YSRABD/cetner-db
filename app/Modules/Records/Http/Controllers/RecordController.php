@@ -21,6 +21,7 @@ use App\Modules\Records\Support\RecordChange;
 use App\Modules\Records\Support\RecordLabels;
 use App\Modules\Records\Support\RecordPage;
 use App\Modules\Records\Support\RecordRegister;
+use App\Modules\Records\Support\RegisterSummary;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -65,6 +66,15 @@ class RecordController extends Controller
         RecordPage::prepare($t, $records->getCollection());
 
         return RecordResource::collection($records);
+    }
+
+    /**
+     * The register's tiles (feedback item 3, D-055): what the index's filters select, over the approved records
+     * only. Attendance, conduct and debts; sorting and paging are ignored.
+     */
+    public function summary(RecordIndexRequest $request, string $type): JsonResponse
+    {
+        return response()->json(['data' => RegisterSummary::of(RecordType::from($type), $request->validated())]);
     }
 
     /** One record: approved (removed ones too) or an addition waiting for review. */

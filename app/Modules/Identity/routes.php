@@ -1,12 +1,16 @@
 <?php
 
 use App\Modules\Identity\Http\Controllers\AccessController;
+use App\Modules\Identity\Http\Controllers\ServerController;
 use App\Modules\Identity\Http\Controllers\StaffAuthController;
 use App\Modules\Identity\Http\Controllers\StaffDeviceController;
 use App\Modules\Identity\Http\Controllers\StaffUserController;
 use Illuminate\Support\Facades\Route;
 
 // Under /api/v1/staff (ModuleServiceProvider).
+
+// Public: which system answers here, and its modules (D-055).
+Route::get('server', [ServerController::class, 'show'])->middleware('throttle:server-info');
 
 // Public: device enrolment and login (D-013, D-014).
 Route::post('devices/register', [StaffDeviceController::class, 'register'])->middleware('throttle:device-register');

@@ -45,9 +45,25 @@ services:
       - "8082:8080"
     volumes:
       - storage:/var/www/html/storage
+      # The desktop app's updates, served as static files at /updates/ without a token (D-055).
+      - updates:/var/www/html/public/updates:ro
     depends_on:
       db:
         condition: service_healthy
+
+  # Mirrors the desktop app's latest GitHub release into the updates volume every 5 minutes (feedback item 7, D-055).
+  updates:
+    image: alpine:3.20
+    restart: unless-stopped
+    environment:
+      DESKTOP_RELEASES_REPO: ${DESKTOP_RELEASES_REPO:-}
+      DESKTOP_RELEASES_TOKEN: ${DESKTOP_RELEASES_TOKEN:-}
+      APP_URL: ${APP_URL:?APP_URL is required}
+      UPDATES_INTERVAL_SECONDS: ${UPDATES_INTERVAL_SECONDS:-300}
+    volumes:
+      - updates:/updates
+      - ./docker/updates/mirror.sh:/usr/local/bin/mirror-updates:ro
+    command: ["sh", "-c", "apk add --no-cache curl jq >/dev/null && exec sh /usr/local/bin/mirror-updates"]
 
   db:
     image: postgres:16-alpine
@@ -67,3 +83,4 @@ services:
 volumes:
   storage:
   pgdata:
+  updates:
