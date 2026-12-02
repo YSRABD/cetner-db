@@ -16,7 +16,8 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 class AuditEventController extends Controller
 {
     /**
-     * The audit log, newest first. `audit.view` reads everything; `audit.view_related` the operations only.
+     * The audit log, newest first. `audit.view` reads everything, with the address and device of each event;
+     * `audit.view_related` the operations only, without them (D-057).
      */
     public function index(AuditEventIndexRequest $request): AnonymousResourceCollection
     {
@@ -24,7 +25,7 @@ class AuditEventController extends Controller
         $operationsOnly = ! $request->user()->hasPermission('audit.view');
 
         $events = AuditEvent::query()
-            ->with('actor')
+            ->with($operationsOnly ? ['actor'] : ['actor', 'device'])
             ->when($operationsOnly, fn ($q) => $q->where('category', 'operations'))
             ->when($filters['category'] ?? null, fn ($q, $category) => $q->where('category', $category))
             ->when($filters['event'] ?? null, function ($q, string $event) {
@@ -33,6 +34,7 @@ class AuditEventController extends Controller
                     : $q->where('event', $event);
             })
             ->when($filters['actor_id'] ?? null, fn ($q, $actor) => $q->where('actor_id', $actor))
+            ->when($filters['device_id'] ?? null, fn ($q, $device) => $q->where('device_id', $device))
             ->when(array_key_exists('related_id', $filters) && $filters['related_id'] !== null && $filters['related_id'] !== '',
                 fn ($q) => $q->whereRaw('related_ids @> ARRAY[?]::text[]', [(string) $filters['related_id']]))
             ->when($filters['from'] ?? null, fn ($q, $from) => $q->where('created_at', '>=', BusinessDay::bounds($from)[0]))

@@ -84,7 +84,7 @@ final class LoginStaff
             $newToken = $user->createToken('staff:'.$device->label, ['*'], $expiresAt);
             $newToken->accessToken->forceFill(['staff_device_id' => $device->getKey()])->save();
 
-            AuditTrail::record('auth.login', $user, ['device_id' => $device->getKey()]);
+            AuditTrail::record('auth.login', $user, ['device_id' => $device->getKey()], $device->getKey());
 
             return new LoginResult($newToken->plainTextToken, $expiresAt, $user);
         });

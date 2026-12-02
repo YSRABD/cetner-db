@@ -21,8 +21,9 @@ class ModuleServiceProvider extends ServiceProvider
             }
 
             if (is_file($path.'/routes.php')) {
+                // Every route is throttled (D-057): the login's, the device's and the server's own limits come on top.
                 Route::prefix('api/v1/staff')
-                    ->middleware('api')
+                    ->middleware(['api', 'throttle:staff-api'])
                     ->group($path.'/routes.php');
             }
 

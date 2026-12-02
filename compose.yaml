@@ -19,14 +19,18 @@ x-app-env: &app-env
   DB_HOST: db
   DB_PORT: "5432"
   DB_DATABASE: ${DB_DATABASE:-hr}
-  DB_USERNAME: ${DB_USERNAME:-hr}
-  DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+  # The running application's own role (D-057): reads and writes rows, cannot change the schema or the history.
+  # The owner (DB_USERNAME, DB_PASSWORD) is given only to the db and migrate services below.
+  DB_USERNAME: ${DB_APP_USERNAME:-hr_app}
+  DB_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
   SESSION_DRIVER: file
   CACHE_STORE: database
   # Nothing is queued (an import is written after its response, D-053), so there is no worker to run.
   QUEUE_CONNECTION: ${QUEUE_CONNECTION:-sync}
-  # The reverse proxy in front (D-054): its addresses, or "*" only when port 8082 is reachable by the proxy alone.
+  # The reverse proxy in front (D-054): its addresses or ranges. "*" is never accepted (D-057).
   TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+  # Web origins allowed to call the API (D-057): none, unless a browser build of the desktop app needs its own.
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
   MAIL_MAILER: ${MAIL_MAILER:-log}
   PHP_OPCACHE_ENABLE: "1"
 
@@ -36,15 +40,32 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-env
-      # Runs migrate --force, storage:link and optimize on every start (web container only).
+      # storage:link and optimize on every start; the migrations are the migrate service's (D-057).
       AUTORUN_ENABLED: "true"
-      # migrate --force --seed: the roles, permissions, lists and field guide (re-run safe, no users; section 7.8).
-      AUTORUN_LARAVEL_MIGRATION_SEED: "true"
+      AUTORUN_LARAVEL_MIGRATION: "false"
       HEALTHCHECK_PATH: /up
     ports:
       - "8082:8080"
     volumes:
       - storage:/var/www/html/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # On every `up`, as the owner: the migrations, the catalogues (roles, permissions, lists, the field guide; re-run
+  # safe, no users), then the application's role and its rights (D-057). It stops when done; the app starts after.
+  migrate:
+    build: .
+    restart: "no"
+    environment:
+      <<: *app-env
+      DB_USERNAME: ${DB_USERNAME:-hr}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      DB_APP_USERNAME: ${DB_APP_USERNAME:-hr_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is required}
+    command: ["sh", "-c", "php artisan migrate --force --seed && php artisan db:grant-app-role"]
+    healthcheck:
+      disable: true
     depends_on:
       db:
         condition: service_healthy

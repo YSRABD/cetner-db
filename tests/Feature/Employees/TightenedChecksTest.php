@@ -23,6 +23,31 @@ class TightenedChecksTest extends TestCase
         $this->assertSame('123', $file->refresh()->registry_number);
     }
 
+    /** D-057: no Umrah or Hajj count when the answer is «لا»; the guardian's national number as the employee's. */
+    public function test_a_count_needs_its_answer_and_the_guardian_number_its_digits(): void
+    {
+        $this->actingAsStaff($this->admin());
+        $values = ['personal_number' => '991', 'national_number' => '05559876543', 'first_name' => 'سامر', 'father_name' => 'خالد', 'family_name' => 'العلي'];
+        $message = fn ($count, $question) => __('employees.count_without_yes', ['count' => $count, 'question' => $question]);
+
+        $this->postJson(self::API.'/employees', ['values' => $values + ['did_umrah' => false, 'umrah_count' => 3]])->assertUnprocessable()
+            ->assertJsonValidationErrors(['values.umrah_count' => $message('عدد مرات العمرة', 'هل اعتمر')]);
+        $this->postJson(self::API.'/employees', ['values' => $values + ['guardian_national_number' => '1234567']])->assertUnprocessable()
+            ->assertJsonValidationErrors('values.guardian_national_number');
+
+        // An unknown answer with a count is kept; «نعم» with a count too.
+        $file = $this->postJson(self::API.'/employees', ['values' => $values + ['did_hajj' => true, 'hajj_count' => 2, 'umrah_count' => 1]])
+            ->assertCreated()->json('data.employee.id');
+
+        // Answering «لا» while the count stays is refused, on the count; both together pass.
+        $this->patchJson(self::API."/employees/{$file}", ['values' => ['did_hajj' => false]])->assertUnprocessable()
+            ->assertJsonValidationErrors(['values.hajj_count' => $message('عدد مرات الحج', 'هل أدى فريضة الحج')]);
+        $this->patchJson(self::API."/employees/{$file}", ['values' => ['did_hajj' => false, 'hajj_count' => null]])->assertCreated();
+
+        $this->expectException(QueryException::class);
+        DB::table('employees')->where('id', $file)->update(['umrah_count' => 4, 'did_umrah' => false]);
+    }
+
     public function test_a_check_waits_for_the_files_that_break_it(): void
     {
         $file = $this->employeeFile();

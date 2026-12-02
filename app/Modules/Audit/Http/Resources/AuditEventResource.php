@@ -9,12 +9,17 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
+ * An audit event. Where it came from (`ip`, `device`) is shown to `audit.view` only, and is null for
+ * `audit.view_related` (D-057).
+ *
  * @mixin AuditEvent
  */
 class AuditEventResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $whereFrom = (bool) $request->user()?->hasPermission('audit.view');
+
         return [
             'id' => $this->id,
             'event' => $this->event,
@@ -22,7 +27,12 @@ class AuditEventResource extends JsonResource
             'category' => $this->category,
             'actor' => $this->actor ? new StaffUserSummaryResource($this->actor) : null,
             'context' => (object) $this->context,
-            'ip' => $this->ip,
+            'ip' => $whereFrom ? $this->ip : null,
+            /** The device the action came from (from Step 8.3): its id and label. */
+            'device' => $whereFrom && $this->device_id !== null ? [
+                'id' => $this->device_id,
+                'label' => $this->device?->label,
+            ] : null,
             'created_at' => $this->created_at?->toIso8601String(),
         ];
     }

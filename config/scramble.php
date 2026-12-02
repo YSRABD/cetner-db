@@ -56,11 +56,11 @@ return [
         /*
          * Description rendered on the home page of the API documentation (`/docs/api`).
          */
-        'description' => "REST API for the Center_DB System. API endpoints use the /api/v1 prefix.",
+        'description' => 'REST API for the Center_DB System. API endpoints use the /api/v1 prefix.',
     ],
 
     'ui' => [
-        'title' => "Center_DB API Documentation",
+        'title' => 'Center_DB API Documentation',
     ],
 
     /*

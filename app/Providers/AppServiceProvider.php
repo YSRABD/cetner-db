@@ -67,6 +67,16 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('device-status', fn (Request $request) => Limit::perMinute(30)->by('status:'.$request->ip()));
         RateLimiter::for('server-info', fn (Request $request) => Limit::perMinute(60)->by('server:'.$request->ip()));
+
+        // Every staff route (D-057): per signed-in user, or per address before signing in. Far above a person's pace
+        // (the desktop app's screens fetch a few lists at once), low enough to stop a stolen token pulling everything.
+        RateLimiter::for('staff-api', function (Request $request) {
+            $user = $request->user();
+
+            return $user !== null
+                ? Limit::perMinute((int) config('hr.api_per_minute'))->by('staff-api:'.$user->getAuthIdentifier())
+                : Limit::perMinute(120)->by('staff-api-ip:'.$request->ip());
+        });
     }
 
     /** D-021 */

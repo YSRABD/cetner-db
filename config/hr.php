@@ -21,4 +21,10 @@ return [
     'import_max_kb' => (int) env('HR_IMPORT_MAX_KB', 20480),
     // Reading and writing an import holds its rows: 4,000 files and 24,000 records take about 150 MB.
     'import_memory' => env('HR_IMPORT_MEMORY', '1024M'),
+    // Requests a signed-in user may make in a minute, on every staff route (D-057).
+    'api_per_minute' => (int) env('HR_API_PER_MINUTE', 300),
+    // The running application's own database role (D-057), made by `db:grant-app-role` as the owner. Unset in
+    // development, where one role does everything.
+    'db_app_username' => env('DB_APP_USERNAME', 'hr_app'),
+    'db_app_password' => env('DB_APP_PASSWORD', ''),
 ];

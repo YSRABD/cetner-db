@@ -233,6 +233,8 @@ Template at the end of this file.
   context's `id`, `*_id` and `*_ids` values at any depth, so `related_id` finds every event about a record.
   Triggers refuse UPDATE, DELETE and TRUNCATE. `audit.view` reads everything; `audit.view_related` the operations.
   Every recorded event has an Arabic label (`AuditEvents::LABELS`; a test fails otherwise, both ways).
+  Since batch 8.3 (D-057) every event records its device, the application's database role cannot change the table,
+  and the events are sealed in a chain checked nightly.
 - **Consequences:** failed logins stay in the application log only (a flood must not fill the table). The table grows
   with use; its retention belongs to the deployment. The trigger function is `CREATE OR REPLACE`, because
   `migrate:fresh` drops tables but not functions.
@@ -751,7 +753,7 @@ Template at the end of this file.
   - Laravel database notifications (`notifications`), each `{id, kind, title, message, details, read_at, created_at}`;
     `GET /notifications` (mine, newest first, `unread=1`), `GET /notifications/unread-count`, `POST
     /notifications/{id}/read` (404 for another's), `POST /notifications/read-all`.
-  - Three kinds (the third since Step 7, D-053; listed here since batch 8.2, D-056):
+  - Five kinds (the third since Step 7, D-053, the fourth since batch 8.2, D-056, the fifth since 8.3, D-057):
     - **`change_rejected`**, to a submission's author with the reviewer's reason. Its `area` says what was sent
       back: the file (`employees`), a record (`records`), an uploaded document (`documents`, D-049) or an import
       (`imports`, D-053, with its `file_name`).
@@ -760,6 +762,10 @@ Template at the end of this file.
       supervisor), not the administrator or the general manager, as the hiring system does.
     - **`import_finished`**, to an approved import's uploader and reviewer once it is written or has failed, with
       what it wrote (`files_created`, `files_updated`, `records`) or why it failed.
+    - **`identity_check_failed`**, to every identity reviewer, each night the fingerprint check finds locked
+      identities changed around the application (D-056).
+    - **`audit_chain_broken`**, to every holder of `audit.view`, each night the audit log's check finds a seal that
+      no longer matches its events, or events left unsealed (D-057).
   - Each kind's details are listed in section 12 of the code documentation.
   - **`GET /badges`**: `notifications.unread`; `reviews` (reviewers: the file's and the records' changes waiting for
     them, not their own); `identity` (the administrator: identity changes waiting, files to lock); `mine.pending`;
@@ -1106,9 +1112,75 @@ The desktop app team's list of what the app needs from the backend (`backend-fee
   its fingerprint would break; the query in section 10.3 finds them); adding a tightened check over files that
   break it (`NOT VALID` still refuses every later change to those files); a migration that fails the start-up until
   the data is corrected.
-- **Open for the owner:** the new Umrah check (`(did_umrah IS FALSE AND umrah_count IS NULL) OR umrah_count BETWEEN
-  0 AND 100`) accepts «لا» with a count; if the rule is "no count when the answer is no", it needs rewriting, and
-  perhaps the same for Hajj. Whether the guardian's national number is 11 to 20 digits too.
+- **Answered by the owner (2 Dec, D-057):** no count when the answer is «لا», for Umrah and for Hajj; the guardian's
+  national number is 11 to 20 digits too.
+
+### D-057 Batch 8.3: the owner's answers of 2 Dec, and the security guide where it fits
+
+- **Status:** Accepted (2 Dec)
+- **Context:** the owner answered D-056's open questions and sent the updated security guide (1 Dec), written for an
+  end-to-end encrypted app with a phone and a laptop per user. This system is a staff application whose server must
+  read the files it checks, counts and prints, so much of the guide does not apply. The owner chose to apply what
+  fits, with two database roles, and to keep the addresses in the audit log and protect the table instead.
+- **Decision:**
+  - **The pilgrimage counts (owner):** no «عدد مرات العمرة» when «هل اعتمر» is «لا», and the same for Hajj. Checked on
+    the merged file (the stored answer with the new count, or the new answer with the stored count), so answering
+    «لا» while a count is stored is refused too, naming the count (`FieldRules::answeredCounts`); in the import, an
+    invalid row; in the database, `did_umrah IS NOT FALSE` with any count (and `did_hajj`). «نعم» or no answer with a
+    count is accepted, as before.
+  - **The guardian's national number (owner):** 11 to 20 digits, as the employee's.
+  - Both checks arrive by the D-056 route (`TightenedChecks`): the database is empty, so they are added at once.
+  - **Two database roles:** the tables belong to the owner role, which only the migrations use (`migrate`, a one-off
+    service of `compose.yaml` that runs before the application starts); the application runs as `hr_app`, made and
+    given its rights after every migration by `db:grant-app-role` (`DatabaseRoles`). `hr_app` has no schema rights,
+    so it cannot drop a table or switch off a guard trigger; it cannot UPDATE or DELETE the append-only tables
+    (`audit_events`, the seals, the change items and reviews) or DELETE the files, records, change sets, imports and
+    users; it cannot read `migrations`. A test runs the main flows as `hr_app`, and another fails when a table whose
+    trigger refuses deletion is not in the role's lists.
+  - **The audit log's seals:** every minute (`audit:seal`) the events not yet sealed are fingerprinted (every column,
+    in a fixed order) in id order, with the last seal's hash, into a new seal that lists them
+    (`audit_seals`, `audit_seal_items`, both append-only). A seal must follow the last one (a trigger and a unique
+    index: no fork). Nightly (`audit:verify`, 02:40) every seal is recomputed from its events and the chain followed;
+    a seal that no longer matches (an event changed or removed around the application) or an event older than an hour
+    left unsealed (the scheduler stopped) is a critical log line, an `audit.chain_check_failed` event and an
+    `audit_chain_broken` notice to every holder of `audit.view`. The head (seal id and hash) is written each night to
+    its own log (`storage/logs/seals-*.log`), which the server sends off it: someone with the database's full rights
+    could rewrite the events and every later seal, but not the copies already elsewhere.
+  - **The device on every event:** `audit_events.device_id`, the signed-in token's device (a login names its own).
+  - **Where an event came from is the auditors':** `ip` and `device` are shown with `audit.view` and are null with
+    `audit.view_related`; the `device_id` filter is `audit.view`'s. The `audit.*` events are security events.
+  - **The API's headers:** `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` on every response, no
+    `X-Powered-By` (`SecurityHeaders`, global); `expose_php = Off` in the image.
+  - **Cross-origin requests:** `config/cors.php`, no web origin allowed by default (Laravel's default allowed every
+    one); `CORS_ALLOWED_ORIGINS` lists a browser build's; `Content-Disposition` exposed, so such a build reads a
+    file's name (feedback item 44).
+  - **Every route throttled:** `staff-api`, 300 a minute per signed-in user (`HR_API_PER_MINUTE`), 120 per address
+    before signing in, on top of the login's, the challenge's, the device's and the server's own limits.
+  - **A star is never a trusted proxy:** `TRUSTED_PROXIES` entries containing `*` are ignored (D-054 allowed it with
+    the port closed to the network).
+  - **PHP functions nothing calls are disabled in the image:** `exec`, `passthru`, `system`, `popen`, `pcntl_exec`,
+    `dl`, after composer. `proc_open` stays for the scheduler, `shell_exec` for the hidden password prompt of
+    `staff:create-admin` (without it the password shows on screen).
+  - **CI** (`.github/workflows/ci.yml`): the tests on PostgreSQL 16, Pint, Scramble without warnings and
+    `composer audit`, on every push to main and pull request; the actions pinned to full commit hashes.
+  - **The guide item by item:** `docs/security.md`: what is done, what does not apply and why, what the app team or
+    the server must do.
+- **Why:** the guide's attackers who matter here are the ones on the server: someone running code as the application
+  can write rows but not erase or rewrite the history, and someone with more rights leaves a broken chain or a
+  disagreeing head. The addresses stay (the owner) because the auditors need them, and only the auditors see them.
+- **Rejected:** shortening or deleting addresses after 7 days (the owner keeps them); an advisory lock on every audit
+  write to chain events as they are written (every action, imports included, would wait on one lock); sealing by
+  time or sequence ranges (a long transaction commits events older than a seal already made); `allowed_origins`
+  empty with no way to list one (the browser build of item 44); disabling `proc_open` and `shell_exec` (the
+  scheduler, the password prompt); the guide's encryption, sync API, release piece, key log, recovery and phone
+  (this server reads what it stores, and the staff have one computer each); passkeys for an admin panel (there is
+  none).
+- **Needs the app team:** the server's host name in the signed login message (the guide's step 2), and tokens of
+  minutes renewed by a new signature instead of until midnight (D-009). Both change the protocol the desktop app
+  speaks, so both sides must change together.
+- **Consequences:** a deployment sets `DB_APP_PASSWORD` too; migrations run only through the `migrate` service (the
+  application's role cannot); a restore is followed by `docker compose run --rm migrate`, which gives the role its
+  rights again. The application's role cannot create tables, so a package that does at runtime needs a migration.
 
 ---
 

@@ -6,6 +6,7 @@ use App\Modules\Employees\Enums\ChangeSetStatus;
 use App\Modules\Employees\Enums\Cycle;
 use App\Modules\Employees\Models\Employee;
 use App\Modules\Employees\Support\FieldCatalogue;
+use App\Modules\Employees\Support\FieldRules;
 use App\Modules\Employees\Support\FieldValues;
 use App\Modules\Employees\Support\IdentityLock;
 use App\Modules\Employees\Support\ValueLabels;
@@ -281,6 +282,7 @@ final class ImportStager
                 }
 
                 $this->contractOrder($values, [], $issues);
+                $this->answeredCounts($values, $issues);
 
                 foreach ($people[$r['name_key'].'|'.($values['birth_date'] ?? '')] ?? [] as $other) {
                     if ($other['line'] !== $line && $other['personal_number'] !== $number) {
@@ -324,6 +326,7 @@ final class ImportStager
                     }
 
                     $this->contractOrder($values, $existing->only(['contract_starts_on', 'contract_ends_on']), $issues, $existing);
+                    $this->answeredCounts($values, $issues, $existing);
 
                     if (isset($pendingSets[$existing->id]) && $diff !== []) {
                         $issues[] = self::issue('warning', null, __('imports.pending_changes'));
@@ -528,6 +531,14 @@ final class ImportStager
      * @param  array<string, mixed>  $stored
      * @param  list<array<string, mixed>>  $issues
      */
+    /** No Umrah or Hajj count when the answer is «لا» (FieldRules, D-057). */
+    private function answeredCounts(array $values, array &$issues, ?Employee $existing = null): void
+    {
+        foreach (FieldRules::answeredCounts($values, $existing) as $field => $message) {
+            $issues[] = self::issue('error', 'field:'.$field, $message);
+        }
+    }
+
     private function contractOrder(array $values, array $stored, array &$issues, ?Employee $existing = null): void
     {
         $starts = $values['contract_starts_on'] ?? ($existing ? FieldValues::current($existing, 'contract_starts_on') : null);

@@ -11,7 +11,7 @@ class TightenChecksCommand extends Command
 {
     protected $signature = 'employees:tighten-checks';
 
-    protected $description = 'Add the tightened national number, registry number and height checks, listing the files that break them';
+    protected $description = 'Add the owner\'s tightened checks (numbers, height, pilgrimage counts), listing the files that break them';
 
     public function handle(): int
     {

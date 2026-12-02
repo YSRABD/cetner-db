@@ -256,6 +256,21 @@ class ImportTest extends TestCase
         $this->assertSame(2, Employee::query()->whereIn('personal_number', ['2001', '2002'])->count());
     }
 
+    /** D-057: the import refuses what the form refuses between fields. */
+    public function test_a_row_with_a_count_but_a_no_is_invalid(): void
+    {
+        $this->actingAsStaff($this->admin());
+        $id = $this->upload((new WorkbookBuilder)->employees([
+            $this->person('3001', ['هل اعتمر' => 'لا', 'عدد مرات العمرة' => 2]),
+            $this->person('3002', ['هل أدى فريضة الحج' => 'نعم', 'عدد مرات الحج' => 1]),
+        ], ['هل اعتمر', 'عدد مرات العمرة', 'هل أدى فريضة الحج', 'عدد مرات الحج']))->assertCreated()->json('data.id');
+
+        $rows = $this->rows($id, 'employees');
+        $this->assertSame('invalid', $rows[5]['status']);
+        $this->assertStringContainsString('لا يُذكر «عدد مرات العمرة»', self::messages($rows[5], 'error'));
+        $this->assertSame('valid', $rows[6]['status']);
+    }
+
     public function test_the_same_file_is_not_imported_twice(): void
     {
         $path = (new WorkbookBuilder)->employees([$this->person('2101')])->path();
