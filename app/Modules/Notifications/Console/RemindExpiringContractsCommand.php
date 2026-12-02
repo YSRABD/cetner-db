@@ -4,6 +4,7 @@ namespace App\Modules\Notifications\Console;
 
 use App\Modules\Employees\Models\Employee;
 use App\Modules\Identity\Models\StaffUser;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Notifications\Notifications\ContractEndingSoon;
 use App\Support\BusinessDay;
 use Illuminate\Console\Command;
@@ -26,7 +27,10 @@ class RemindExpiringContractsCommand extends Command
     {
         $today = BusinessDay::today();
         $recipients = StaffUser::query()->where('is_active', true)->with('role')->get()
-            ->filter(fn (StaffUser $u) => $u->hasPermission('employees.update') && ! in_array($u->role?->slug, ['system_admin', 'general_manager'], true));
+            ->filter(fn (StaffUser $u) => $u->hasPermission('employees.update') && ! in_array($u->role?->slug, ['system_admin', 'general_manager'], true))
+            // Who may see it (D-058): the contract's date, and a branch user's own files.
+            ->map(fn (StaffUser $u) => [$u, DataAccess::of($u)])
+            ->filter(fn (array $r) => $r[1]->seesField('contract_ends_on'));
 
         $told = 0;
 
@@ -45,8 +49,10 @@ class RemindExpiringContractsCommand extends Command
                 $notice = new ContractEndingSoon($employee->id, $employee->personal_number, $employee->fullName(), $endsOn,
                     BusinessDay::daysBetween($today, $employee->contract_ends_on));
 
-                foreach ($recipients as $user) {
-                    $user->notify($notice);
+                foreach ($recipients as [$user, $access]) {
+                    if ($access->seesEmployee($employee)) {
+                        $user->notify($notice);
+                    }
                 }
 
                 $told++;

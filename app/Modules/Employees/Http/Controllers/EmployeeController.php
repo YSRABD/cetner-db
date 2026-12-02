@@ -23,6 +23,7 @@ use App\Modules\Employees\Support\EmployeeQuery;
 use App\Modules\Employees\Support\ReviewStatus;
 use App\Modules\Employees\Support\ValueLabels;
 use App\Modules\Identity\Http\Resources\StaffUserSummaryResource;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Support\DebtTotals;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -34,6 +35,7 @@ class EmployeeController extends Controller
     /** The files, 25 per page, with filters; active files by default. */
     public function index(EmployeeIndexRequest $request): AnonymousResourceCollection
     {
+        EmployeeQuery::ensureSeen($request->validated(), DataAccess::current());
         $page = EmployeeQuery::build($request->validated())->paginate((int) ($request->validated('per_page') ?? 25))->withQueryString();
         $ids = $page->getCollection()->pluck('id')->all();
 
@@ -63,12 +65,14 @@ class EmployeeController extends Controller
     /** One file: approved values with pending changes beside them, computed values, completeness, warnings, cycles. */
     public function show(Employee $employee): EmployeeResource
     {
+        DataAccess::current()->ensureEmployee($employee);
+
         return new EmployeeResource($employee);
     }
 
     /**
-     * Add an employee. From data entry it waits for the supervisor; from a reviewer it is applied at once.
-     * 201 with the change set.
+     * Add an employee: the administrator's applies at once and locks the identity; the supervisor's waits for the
+     * administrator (owner, 2 Dec, D-058). Data entry adds none. 201 with the change set.
      */
     public function store(StoreEmployeeRequest $request, SubmitEmployeeChanges $action): JsonResponse
     {
@@ -105,6 +109,7 @@ class EmployeeController extends Controller
     /** The four cycles: last confirmation, due date, overdue. And every confirmation, newest first. */
     public function reviews(Employee $employee): JsonResponse
     {
+        DataAccess::current()->ensureEmployee($employee);
         $all = $employee->reviews()->with(['confirmer', 'approver'])->orderByDesc('reviewed_on')->orderByDesc('id')->get();
 
         return response()->json(['data' => [
@@ -124,11 +129,16 @@ class EmployeeController extends Controller
     /** What changed, field by field, newest first: the approved changes only (D-033). `field` for one field. */
     public function history(HistoryRequest $request, Employee $employee): AnonymousResourceCollection
     {
+        $access = DataAccess::current();
+        $access->ensureEmployee($employee);
+
         $page = EmployeeChangeItem::query()
             ->join('employee_change_sets as s', 's.id', '=', 'employee_change_items.change_set_id')
             ->where('s.employee_id', $employee->id)
             ->where('s.status', ChangeSetStatus::Approved->value)
             ->when($request->validated('field'), fn ($q, $field) => $q->where('employee_change_items.field', $field))
+            // Not what the user cannot see (D-058).
+            ->whereNotIn('employee_change_items.field', $access->hiddenFields())
             ->orderByDesc('s.reviewed_at')->orderByDesc('employee_change_items.id')
             ->select('employee_change_items.*')
             ->with('changeSet.submitter', 'changeSet.reviewer')

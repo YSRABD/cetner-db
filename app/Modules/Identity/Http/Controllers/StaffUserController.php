@@ -9,6 +9,7 @@ use App\Modules\Identity\Http\Requests\ReasonRequest;
 use App\Modules\Identity\Http\Requests\RegisterUserRequest;
 use App\Modules\Identity\Http\Requests\ResetUserPasswordRequest;
 use App\Modules\Identity\Http\Requests\SetUserRoleRequest;
+use App\Modules\Identity\Http\Requests\SetUserUnitRequest;
 use App\Modules\Identity\Http\Requests\UserIndexRequest;
 use App\Modules\Identity\Http\Resources\StaffUserResource;
 use App\Modules\Identity\Models\Role;
@@ -68,7 +69,15 @@ class StaffUserController extends Controller
     {
         $role = Role::query()->where('slug', $request->validated('role'))->firstOrFail();
 
-        return (new StaffUserResource($action->setRole($user, $role, $request->user())))->withPermissions();
+        $unit = $request->validated('unit_id');
+
+        return (new StaffUserResource($action->setRole($user, $role, $request->user(), $unit === null ? null : (int) $unit)))->withPermissions();
+    }
+
+    /** Move a branch data entry user to another unit: they see its employees and those of the units under it (D-058). */
+    public function setUnit(SetUserUnitRequest $request, StaffUser $user, ManageStaffAccess $action): StaffUserResource
+    {
+        return (new StaffUserResource($action->setUnit($user, (int) $request->validated('unit_id'), $request->user())))->withPermissions();
     }
 
     /** Deactivate a user (not yourself): every session ends. */

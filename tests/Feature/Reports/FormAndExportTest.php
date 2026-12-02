@@ -113,7 +113,7 @@ class FormAndExportTest extends TestCase
 
     public function test_only_an_approved_file_has_forms(): void
     {
-        $this->actingAsStaff($this->staffUser());
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor));
         $pending = $this->postJson(self::API.'/employees', ['values' => [
             'personal_number' => '777', 'national_number' => '12345678901', 'first_name' => 'سامر', 'father_name' => 'علي', 'family_name' => 'حسن',
         ]])->assertCreated()->json('data.employee.id');

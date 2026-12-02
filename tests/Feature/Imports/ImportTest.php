@@ -95,7 +95,8 @@ class ImportTest extends TestCase
                 ['السنة' => 2026, 'الشهر' => 2, 'الرقم الذاتي' => $stored->personal_number, 'أيام الدوام المقررة' => 20, 'أيام الدوام الفعلية (الحضور)' => 19],
             ]);
 
-        $entry = $this->staffUser();
+        // New files: uploaded by one who adds them (D-058: data entry adds none).
+        $entry = $this->admin();
         $import = $this->actingAsStaff($entry)->upload($book)->assertCreated()
             ->assertJsonPath('data.status', 'pending')->assertJsonPath('data.duplicates', 'skip')
             ->assertJsonPath('data.can_cancel', true)->assertJsonPath('data.can_approve', false)
@@ -186,7 +187,8 @@ class ImportTest extends TestCase
                 ['السنة' => 2026, 'الشهر' => 3, 'الرقم الذاتي' => '2001', 'أيام الدوام المقررة' => 22, 'أيام الدوام الفعلية (الحضور)' => 20],
             ]);
 
-        $entry = $this->staffUser();
+        // New files: uploaded by one who adds them (D-058: data entry adds none).
+        $entry = $this->admin();
         $import = $this->actingAsStaff($entry)->upload($book)->assertCreated()
             // What approving it makes, per sheet and in total (feedback item 9).
             ->assertJsonPath('data.actions', ['create' => 2, 'update' => 0, 'add' => 3, 'correct' => 0, 'skip' => 0])
@@ -381,7 +383,8 @@ class ImportTest extends TestCase
 
     public function test_a_row_refused_when_written_rolls_the_whole_import_back(): void
     {
-        $entry = $this->staffUser();
+        // New files: uploaded by one who adds them (D-058: data entry adds none).
+        $entry = $this->admin();
         $book = (new WorkbookBuilder)->employees([$this->person('5001'), $this->person('5002')])
             ->sheet('سجل الدوام الشهري', 5, self::ATTENDANCE_HEADERS, [
                 ['السنة' => 2026, 'الشهر' => 3, 'الرقم الذاتي' => '5001', 'أيام الدوام المقررة' => 20, 'أيام الدوام الفعلية (الحضور)' => 20],
@@ -423,5 +426,105 @@ class ImportTest extends TestCase
         }
 
         $this->assertSame(BusinessDay::today()->format('Y'), substr((string) DB::table('imports')->where('id', $id)->value('uploaded_at'), 0, 4));
+    }
+
+    public function test_data_entry_imports_no_new_file_and_not_what_it_cannot_see(): void
+    {
+        $stored = $this->employeeFile(['personal_number' => '6100']);
+        $this->actingAsStaff($this->admin())->putJson(self::API.'/roles/data_entry/visibility', [
+            'hidden_fields' => ['national_number'], 'hidden_registers' => ['attendance'], 'hidden_documents' => [],
+        ])->assertOk();
+
+        $book = (new WorkbookBuilder)->employees([$this->person('6100', ['رقم الهاتف' => '0944000000']), $this->person('6101')])
+            ->sheet('سجل الدوام الشهري', 5, self::ATTENDANCE_HEADERS, [
+                ['السنة' => 2026, 'الشهر' => 3, 'الرقم الذاتي' => '6100', 'أيام الدوام المقررة' => 20, 'أيام الدوام الفعلية (الحضور)' => 20],
+            ]);
+        $import = $this->actingAsStaff($this->staffUser())->upload($book, 'update')->assertCreated()
+            // The national number is not read, nor the register the role cannot see (D-058).
+            ->assertJsonPath('data.sheets.0.columns.9.status', 'hidden')
+            ->assertJsonPath('data.sheets.1.sheet', 'attendance')->assertJsonPath('data.sheets.1.hidden', true)
+            ->assertJsonPath('data.sheets.1.counts.total', 0)
+            ->json('data.id');
+        $rows = $this->rows($import, 'employees');
+
+        $this->assertSame('update', $rows[5]['action']);
+        $this->assertArrayNotHasKey('الرقم الوطني', (array) $rows[5]['cells']);
+        $this->assertArrayNotHasKey('national_number', json_decode(DB::table('import_rows')->where('import_id', $import)->where('line', 5)->value('values'), true));
+        // Data entry adds no employee: a new number is an error (owner, 2 Dec).
+        $this->assertSame('invalid', $rows[6]['status']);
+        $this->assertStringContainsString(__('imports.cannot_add', ['number' => '6101']), self::messages($rows[6], 'error'));
+
+        // A branch user: a file outside their branch is not theirs to update, and reads as one to add.
+        $branch = $this->staffUser(StaffRole::BranchDataEntry);
+        $branch->forceFill(['unit_id' => DB::table('org_units')->where('level', 2)->value('id')])->save();
+        $other = $this->actingAsStaff($branch)->upload((new WorkbookBuilder)->employees([$this->person('6100', ['رقم الهاتف' => '0955000000'])]), 'update')
+            ->assertCreated()->json('data.id');
+        $this->assertSame('invalid', $this->rows($other, 'employees')[5]['status']);
+
+        // Each sees their own imports only.
+        $this->getJson(self::API.'/imports')->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $other);
+        $this->getJson(self::API."/imports/{$import}")->assertNotFound();
+    }
+
+    public function test_the_uploader_says_what_an_unrecognised_column_is_and_the_workbook_is_read_again(): void
+    {
+        $titles = ['م', 'الرقم الذاتي', 'الاسم الثلاثي', 'الاسم', 'اسم الأب', 'العائلة', 'اسم الأم', 'الجنس', 'تاريخ الميلاد', 'رقم الهوية',
+            'المستوى التنظيمي الأول', 'المستوى التنظيمي الثاني', 'الحالة الوظيفية', 'حالة الموظف', 'تاريخ التسريح', 'هاتف الموظف'];
+        $person = $this->person('7001');
+        $person['رقم الهوية'] = $person['الرقم الوطني'];
+        $person['هاتف الموظف'] = '0933777777';
+        unset($person['الرقم الوطني'], $person['رقم الهاتف']);
+        $book = (new WorkbookBuilder)->sheet('قاعدة بيانات الموظفين', 4, $titles, [$person]);
+
+        $admin = $this->admin();
+        // «الرقم الوطني» is renamed: not refused, it waits for the uploader to say which column it is.
+        $first = $this->actingAsStaff($admin)->upload($book)->assertCreated()
+            ->assertJsonPath('data.needs_mapping', true)
+            ->assertJsonPath('data.sheets.0.needs_mapping', true)
+            ->assertJsonPath('data.sheets.0.missing', ['field:national_number'])
+            ->assertJsonPath('data.sheets.0.columns.9.status', 'unmatched')
+            ->assertJsonPath('data.can_approve', false)
+            ->json('data.id');
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/imports/{$first}/approve")
+            ->assertUnprocessable()->assertJsonPath('errors.import.0', __('imports.needs_mapping'));
+
+        $this->getJson(self::API.'/imports/columns/employees')->assertOk()->assertJsonFragment(['target' => 'field:national_number', 'label' => 'الرقم الوطني']);
+
+        // Only the uploader, each target once, not one already read by its title.
+        $this->actingAsStaff($this->staffUser())->postJson(self::API."/imports/{$first}/columns", ['columns' => ['employees' => ['J' => 'field:national_number']]])->assertForbidden();
+        $this->actingAsStaff($admin)->postJson(self::API."/imports/{$first}/columns", ['columns' => ['employees' => ['J' => 'field:personal_number']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('columns.employees');
+        $this->postJson(self::API."/imports/{$first}/columns", ['columns' => ['employees' => ['Z' => 'field:national_number']]])
+            ->assertUnprocessable()->assertJsonValidationErrors('columns.employees.Z');
+
+        $second = $this->postJson(self::API."/imports/{$first}/columns", ['columns' => ['employees' => ['J' => 'field:national_number']]])->assertCreated()
+            ->assertJsonPath('data.replaces_id', $first)
+            ->assertJsonPath('data.needs_mapping', false)
+            ->assertJsonPath('data.column_map', ['employees' => ['J' => 'field:national_number']])
+            ->assertJsonPath('data.sheets.0.columns.9.status', 'mapped')
+            ->assertJsonPath('data.sheets.0.columns.15.status', 'unmatched')
+            ->json('data.id');
+        $this->getJson(self::API."/imports/{$first}")->assertJsonPath('data.status', 'cancelled');
+        $this->assertSame('30000007001', json_decode(DB::table('import_rows')->where('import_id', $second)->value('values'), true)['national_number']);
+
+        // An optional column too: its values were skipped until said.
+        $third = $this->postJson(self::API."/imports/{$second}/columns", ['columns' => ['employees' => ['P' => 'field:phone']]])->assertCreated()
+            ->assertJsonPath('data.column_map.employees', ['J' => 'field:national_number', 'P' => 'field:phone'])->json('data.id');
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/imports/{$third}/approve")->assertOk();
+
+        $this->assertSame('0933777777', Employee::query()->where('personal_number', '7001')->sole()->phone);
+        $this->assertDatabaseHas('audit_events', ['event' => 'imports.remapped']);
+    }
+
+    public function test_an_import_that_adds_employees_needs_the_administrator(): void
+    {
+        $this->actingAsStaff($this->admin())->postJson(self::API.'/roles/supervisor/permissions', ['permissions' => ['imports.manage']])->assertOk();
+        $supervisor = $this->staffUser(StaffRole::Supervisor);
+        $id = $this->actingAsStaff($supervisor)->upload((new WorkbookBuilder)->employees([$this->person('8001')]))->assertCreated()->json('data.id');
+
+        // As the supervisor's additions are (D-058): another supervisor cannot approve it, the administrator can.
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/imports/{$id}/approve")
+            ->assertForbidden()->assertJsonPath('message', __('imports.needs_identity_reviewer'));
+        $this->actingAsStaff($this->admin())->postJson(self::API."/imports/{$id}/approve")->assertOk();
     }
 }

@@ -16,6 +16,7 @@ use App\Modules\Employees\Support\FieldValues;
 use App\Modules\Employees\Support\IdentityLock;
 use App\Modules\Employees\Support\ReviewRights;
 use App\Modules\Identity\Models\StaffUser;
+use App\Modules\Identity\Support\DataAccess;
 use App\Support\BusinessDay;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -25,7 +26,8 @@ use Illuminate\Validation\ValidationException;
  * The values are checked, only real changes are kept (with the approved value beside each), and the set
  * waits for a reviewer, unless its author reviews, in which case it is applied at once and logged (D-023).
  * The identity lock (D-034) refuses any change to a locked identity value and sends any other identity
- * change to the administrator.
+ * change to the administrator. A new file is all identity: a reviewer's addition waits for the administrator,
+ * who approves and locks it (owner, 2 Dec, D-058). What the author cannot see, they cannot send (D-058).
  */
 final class SubmitEmployeeChanges
 {
@@ -50,6 +52,8 @@ final class SubmitEmployeeChanges
             ));
         }
 
+        $this->ensureAllowed($values, $author);
+
         return DB::transaction(function () use ($values, $note, $author) {
             $employee = new Employee;
             $employee->forceFill(['created_by' => $author->getKey()])->save();
@@ -59,7 +63,8 @@ final class SubmitEmployeeChanges
             // As a change does: the rules between fields are refused here, not by the database (D-056, D-057).
             $this->ensureConsistent($employee, $items);
 
-            return $this->record($employee, ChangeSetKind::Create, null, null, $items, [], $note, $author, false);
+            // Its identity is the administrator's to approve: at once from them, waiting from the supervisor (D-058).
+            return $this->record($employee, ChangeSetKind::Create, null, null, $items, [], $note, $author, true);
         });
     }
 
@@ -71,6 +76,7 @@ final class SubmitEmployeeChanges
         }
 
         $values = FieldValues::validate($values);
+        $this->ensureAllowed($values, $author, $employee);
 
         return DB::transaction(function () use ($employee, $values, $note, $author) {
             $employee = $this->lockActive($employee);
@@ -163,6 +169,7 @@ final class SubmitEmployeeChanges
         }
 
         $values = FieldValues::validate($values);
+        $this->ensureAllowed($values, $author, $employee);
         $period = $cycle->periodOf(BusinessDay::today());
 
         return DB::transaction(function () use ($employee, $cycle, $period, $values, $note, $author) {
@@ -185,6 +192,22 @@ final class SubmitEmployeeChanges
 
             return $this->record($employee, ChangeSetKind::Review, $cycle, $period, $items, $old, $note, $author, $identity);
         });
+    }
+
+    /**
+     * What the author cannot see (D-058): a file outside their branch does not exist; a hidden field is refused; a
+     * branch user keeps the file in their branch.
+     */
+    private function ensureAllowed(array $values, StaffUser $author, ?Employee $employee = null): void
+    {
+        $access = DataAccess::of($author);
+
+        if ($employee !== null) {
+            $access->ensureEmployee($employee);
+        }
+
+        $access->ensureFields(array_keys($values));
+        $access->ensureUnit(isset($values['org_unit_id']) ? (int) $values['org_unit_id'] : null, 'values.org_unit_id');
     }
 
     private function lockActive(Employee $employee): Employee

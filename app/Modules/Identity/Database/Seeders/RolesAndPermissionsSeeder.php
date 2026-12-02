@@ -47,16 +47,26 @@ class RolesAndPermissionsSeeder extends Seeder
 
     /** Defaults when a role is created. The administrator's role stores none: it holds every permission. */
     public const ROLES = [
+        // Updates the files, adds no employee (owner, 2 Dec, D-058); imports files that add none.
         StaffRole::DataEntry->value => [
-            'employees.view', 'employees.create', 'employees.update',
+            'employees.view', 'employees.update',
             'records.view', 'records.create', 'records.update', 'records.delete',
             'documents.view', 'documents.manage',
             'imports.manage',
             'audit.view_related',
         ],
-        // Reads, updates and reviews; does not add or delete (owner, D-023).
-        StaffRole::Supervisor->value => [
+        // The same, for the employees of their unit (D-058).
+        StaffRole::BranchDataEntry->value => [
             'employees.view', 'employees.update',
+            'records.view', 'records.create', 'records.update', 'records.delete',
+            'documents.view', 'documents.manage',
+            'imports.manage',
+            'audit.view_related',
+        ],
+        // Reads, updates and reviews; adds employees, which the administrator approves (owner, 2 Dec, D-058); deletes
+        // nothing (D-023).
+        StaffRole::Supervisor->value => [
+            'employees.view', 'employees.create', 'employees.update',
             'records.view', 'records.update',
             'documents.view',
             'entries.review',

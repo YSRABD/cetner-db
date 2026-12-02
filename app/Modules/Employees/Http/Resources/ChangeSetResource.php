@@ -7,6 +7,7 @@ use App\Modules\Employees\Support\FieldCatalogue;
 use App\Modules\Employees\Support\ReviewRights;
 use App\Modules\Employees\Support\ValueLabels;
 use App\Modules\Identity\Http\Resources\StaffUserSummaryResource;
+use App\Modules\Identity\Support\DataAccess;
 use App\Support\ImportNames;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -54,7 +55,8 @@ class ChangeSetResource extends JsonResource
             'review_note' => $this->review_note,
             /** Whether the signed-in user may approve or refuse it now. */
             'can_decide' => $this->isPending() && $user->hasPermission('entries.review') && $this->allowed(fn () => ReviewRights::ensureCanDecide($user, $this->resource)),
-            'items' => $this->items->map(fn ($item) => [
+            /** Each field's approved and proposed value; not a field the user cannot see (D-058). */
+            'items' => $this->items->filter(fn ($item) => DataAccess::current()->seesField($item->field))->map(fn ($item) => [
                 'field' => $item->field,
                 'label' => FieldCatalogue::get($item->field)['label'],
                 'identity' => FieldCatalogue::get($item->field)['identity'],

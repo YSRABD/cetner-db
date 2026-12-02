@@ -9,7 +9,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** D-023, D-033: entries wait for review; reviewers apply at once; the file shows the approved value with the pending one. */
+/**
+ * D-023, D-033: entries wait for review; reviewers apply at once; the file shows the approved value with the pending
+ * one. D-058: the supervisor adds an employee, the administrator approves it; data entry adds none.
+ */
 class EmployeeReviewFlowTest extends TestCase
 {
     private function newEmployee(array $extra = []): array
@@ -25,12 +28,13 @@ class EmployeeReviewFlowTest extends TestCase
         ], $extra), 'note' => 'من استمارة التثبيت'];
     }
 
-    public function test_data_entry_adds_an_employee_who_waits_for_the_supervisor(): void
+    public function test_the_supervisor_adds_an_employee_who_waits_for_the_administrator(): void
     {
-        $entry = $this->staffUser();
-        $response = $this->actingAsStaff($entry)->postJson(self::API.'/employees', $this->newEmployee())->assertCreated()
+        $supervisor = $this->staffUser(StaffRole::Supervisor);
+        $response = $this->actingAsStaff($supervisor)->postJson(self::API.'/employees', $this->newEmployee())->assertCreated()
             ->assertJsonPath('data.kind', 'create')
             ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.needs_identity_review', true)
             ->assertJsonPath('data.employee.full_name', 'سامر خالد العلي')
             ->assertJsonPath('data.can_decide', false);
 
@@ -60,29 +64,35 @@ class EmployeeReviewFlowTest extends TestCase
             ->assertJsonPath('data.0.completeness', null)
             ->assertJsonPath('data.0.missing_count', null);
 
-        $supervisor = $this->staffUser(StaffRole::Supervisor);
-        $this->actingAsStaff($supervisor)->getJson(self::API.'/employee-changes')->assertOk()
-            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.can_decide', true);
+        // Another supervisor cannot approve it: a new file is all identity, the administrator's (D-058).
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->getJson(self::API.'/employee-changes')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.can_decide', false);
+        $this->postJson(self::API.'/employee-changes/'.$response->json('data.id').'/approve')->assertForbidden();
 
+        $admin = $this->admin();
+        $this->actingAsStaff($admin)->getJson(self::API.'/badges')->assertJsonPath('data.identity.to_review', 1);
         $this->postJson(self::API.'/employee-changes/'.$response->json('data.id').'/approve')->assertOk()
             ->assertJsonPath('data.status', 'approved')
             ->assertJsonPath('data.self_approved', false)
-            ->assertJsonPath('data.reviewed_by.id', $supervisor->id);
+            ->assertJsonPath('data.reviewed_by.id', $admin->id);
 
         $employee->refresh();
         $this->assertSame('active', $employee->file_status->value);
         $this->assertSame('05551234567', $employee->national_number);
+        $this->assertNotNull($employee->identity_locked_at, 'the administrator approving it locks the identity');
         $this->assertGreaterThan(0, (float) $employee->completeness);
         $this->assertSame('سامر خالد العلي', $employee->fullName());
-        $this->assertDatabaseHas('audit_events', ['event' => 'employees.change_approved', 'actor_id' => $supervisor->id]);
+        $this->assertDatabaseHas('audit_events', ['event' => 'employees.change_approved', 'actor_id' => $admin->id]);
     }
 
-    public function test_the_administrator_adds_at_once_and_the_supervisor_cannot_add(): void
+    public function test_the_administrator_adds_at_once_and_data_entry_cannot_add(): void
     {
         $this->actingAsStaff($this->admin())->postJson(self::API.'/employees', $this->newEmployee())->assertCreated()
             ->assertJsonPath('data.status', 'approved')->assertJsonPath('data.self_approved', true);
 
-        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API.'/employees', $this->newEmployee(['national_number' => '1234567']))->assertForbidden();
+        // Central and branch data entry update files; they add none (owner, 2 Dec, D-058).
+        $this->actingAsStaff($this->staffUser())->postJson(self::API.'/employees', $this->newEmployee(['national_number' => '1234567']))->assertForbidden();
+        $this->actingAsStaff($this->staffUser(StaffRole::BranchDataEntry))->postJson(self::API.'/employees', $this->newEmployee(['national_number' => '1234567']))->assertForbidden();
         $this->actingAsStaff($this->staffUser(StaffRole::GeneralManager))->postJson(self::API.'/employees', $this->newEmployee(['national_number' => '7654321']))->assertForbidden();
     }
 
@@ -132,9 +142,9 @@ class EmployeeReviewFlowTest extends TestCase
 
     public function test_a_refusal_needs_a_reason_and_withdrawal_is_the_authors(): void
     {
-        $entry = $this->staffUser();
+        $entry = $this->staffUser(StaffRole::Supervisor);
         $created = $this->actingAsStaff($entry)->postJson(self::API.'/employees', $this->newEmployee())->json('data');
-        $supervisor = $this->staffUser(StaffRole::Supervisor);
+        $supervisor = $this->admin();
 
         $this->actingAsStaff($supervisor)->postJson(self::API."/employee-changes/{$created['id']}/reject")->assertUnprocessable()->assertJsonValidationErrors('reason');
         $this->postJson(self::API."/employee-changes/{$created['id']}/reject", ['reason' => 'الرقم الوطني غير مقروء'])->assertOk()
@@ -142,7 +152,7 @@ class EmployeeReviewFlowTest extends TestCase
         $this->assertSame('rejected', Employee::query()->find($created['employee']['id'])->file_status->value);
 
         $second = $this->actingAsStaff($entry)->postJson(self::API.'/employees', $this->newEmployee())->json('data');
-        $this->actingAsStaff($this->staffUser())->postJson(self::API."/employee-changes/{$second['id']}/withdraw")->assertForbidden();
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/employee-changes/{$second['id']}/withdraw")->assertForbidden();
         $this->actingAsStaff($entry)->postJson(self::API."/employee-changes/{$second['id']}/withdraw")->assertOk()->assertJsonPath('data.status', 'withdrawn');
         $this->assertSame('withdrawn', Employee::query()->find($second['employee']['id'])->file_status->value);
 
@@ -209,7 +219,7 @@ class EmployeeReviewFlowTest extends TestCase
     public function test_a_national_number_is_one_persons_in_the_file_and_in_the_queue(): void
     {
         $this->employeeFile(['national_number' => '11111111111']);
-        $entry = $this->staffUser();
+        $entry = $this->staffUser(StaffRole::Supervisor);
 
         $this->actingAsStaff($entry)->postJson(self::API.'/employees', $this->newEmployee(['national_number' => '11111111111']))->assertUnprocessable()
             ->assertJsonFragment(['values.national_number' => [__('employees.unique_taken', ['field' => 'الرقم الوطني'])]]);
@@ -221,7 +231,7 @@ class EmployeeReviewFlowTest extends TestCase
 
     public function test_a_file_needs_a_name_and_the_history_cannot_be_rewritten(): void
     {
-        $this->actingAsStaff($this->staffUser())->postJson(self::API.'/employees', ['values' => ['national_number' => '33333333333']])
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API.'/employees', ['values' => ['national_number' => '33333333333']])
             ->assertUnprocessable()->assertJsonValidationErrors(['values.first_name', 'values.father_name', 'values.family_name']);
 
         $employee = $this->employeeFile();

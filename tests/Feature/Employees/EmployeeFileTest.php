@@ -173,7 +173,7 @@ class EmployeeFileTest extends TestCase
             ->assertJsonPath('links.first', fn ($url) => str_contains($url, 'sort=personal_number'));
 
         // «الرقم الذاتي» (the workbook's key) and «الرقم الوطني» (owner, 25 Nov): a new file needs them with the three names.
-        $this->postJson(self::API.'/employees', ['values' => ['first_name' => 'ليلى', 'father_name' => 'سعيد', 'family_name' => 'الحسن']])
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API.'/employees', ['values' => ['first_name' => 'ليلى', 'father_name' => 'سعيد', 'family_name' => 'الحسن']])
             ->assertUnprocessable()->assertJsonValidationErrors(['values.personal_number', 'values.national_number']);
     }
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Audit\Support\AuditTrail;
 use App\Modules\Employees\Enums\FileStatus;
 use App\Modules\Employees\Models\Employee;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Reports\Forms\EmployeeForm;
 use App\Modules\Reports\Forms\FormCatalogue;
 use App\Modules\Reports\Forms\FormPdf;
@@ -65,12 +66,16 @@ class FormController extends Controller
     /** @return array<string, mixed> */
     private function build(Request $request, Employee $employee, string $form): array
     {
+        // A file outside a branch user's branch does not exist (D-058).
+        DataAccess::current()->ensureEmployee($employee);
+
         if ($employee->file_status !== FileStatus::Active) {
             throw ValidationException::withMessages(['employee' => __('reports.file_not_approved', ['status' => $employee->file_status->label()])]);
         }
 
         $year = $request->validated('year');
 
-        return (new EmployeeForm($employee, $form, $year === null ? null : (int) $year))->build();
+        // What the reader cannot see is left out (D-058).
+        return (new EmployeeForm($employee, $form, $year === null ? null : (int) $year, DataAccess::current()))->build();
     }
 }

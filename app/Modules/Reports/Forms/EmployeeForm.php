@@ -13,6 +13,7 @@ use App\Modules\Employees\Support\FieldDefinitions;
 use App\Modules\Employees\Support\FieldValues;
 use App\Modules\Employees\Support\ReviewStatus;
 use App\Modules\Employees\Support\ValueLabels;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Enums\RecordType;
 use App\Modules\Records\Support\DebtTotals;
 use App\Modules\Records\Support\RecordLabels;
@@ -42,9 +43,13 @@ final class EmployeeForm
     /** @var array<string, mixed>|null */
     private ?array $debts = null;
 
-    public function __construct(private readonly Employee $employee, private readonly string $form, private readonly ?int $yearOf = null)
+    /** What the reader sees (D-058): a row made of a hidden field or register is left out. */
+    private readonly DataAccess $access;
+
+    public function __construct(private readonly Employee $employee, private readonly string $form, private readonly ?int $yearOf = null, ?DataAccess $access = null)
     {
         $this->labels = new ValueLabels;
+        $this->access = $access ?? DataAccess::everything();
     }
 
     /**
@@ -61,10 +66,14 @@ final class EmployeeForm
             $rows = [];
 
             foreach ($section['rows'] as $key) {
-                array_push($rows, ...$this->rows($key, $year));
+                if ($this->sees($key)) {
+                    array_push($rows, ...$this->rows($key, $year));
+                }
             }
 
-            $sections[] = ['key' => $section['key'], 'title' => $section['title'], 'rows' => $rows];
+            if ($rows !== []) {
+                $sections[] = ['key' => $section['key'], 'title' => $section['title'], 'rows' => $rows];
+            }
         }
 
         return [
@@ -79,13 +88,34 @@ final class EmployeeForm
             'header' => [
                 ['label' => 'الاسم الثلاثي', 'display' => $this->employee->fullName()],
                 ['label' => 'الرقم الذاتي', 'display' => $this->employee->personal_number],
-                ['label' => 'جهة العمل الحالية', 'display' => $this->unitName()],
-                ['label' => 'الحالة الوظيفية', 'display' => $this->field('job_status_id')],
+                ['label' => 'جهة العمل الحالية', 'display' => $this->access->seesField('org_unit_id') ? $this->unitName() : null],
+                ['label' => 'الحالة الوظيفية', 'display' => $this->access->seesField('job_status_id') ? $this->field('job_status_id') : null],
             ],
             'sections' => $sections,
             'tables' => $this->form === FormCatalogue::STATUS ? $this->tables() : [],
             'generated_at' => now()->toIso8601String(),
         ];
+    }
+
+    /** Whether a row's sources are seen (D-058). */
+    private function sees(string $key): bool
+    {
+        $a = $this->access;
+
+        return match (true) {
+            FieldCatalogue::has($key) => $a->seesField($key),
+            str_starts_with($key, 'org_level_'), $key === 'org_unit_name' => $a->seesField('org_unit_id'),
+            str_starts_with($key, 'year.') => $a->seesRegister(match (substr($key, 5)) {
+                'planned_days', 'attended_days', 'absent_days', 'absence_rate' => RecordType::Attendance,
+                'complaints', 'warnings', 'punishments', 'thanks' => RecordType::Conduct,
+                default => RecordType::Movements,
+            }),
+            $key === 'age' => $a->seesField('birth_date'),
+            $key === 'service_years' => $a->seesFields('assignment_date', 'appointment_date', 'contract_signed_on', 'discharge_date'),
+            $key === 'contract_days_left' => $a->seesField('contract_ends_on'),
+            in_array($key, ['has_debts', 'total_remaining', 'debts.open', 'debts.overdue'], true) => $a->seesRegister(RecordType::Debts),
+            default => true,
+        };
     }
 
     /** @return list<array{key: string, label: string, display: ?string, wide: bool}> */
@@ -126,7 +156,8 @@ final class EmployeeForm
             'debts.open' => [self::row($key, 'عدد الديون القائمة', (string) $this->debts()['open_debts'])],
             'debts.overdue' => [self::row($key, 'الديون المتأخرة', (string) $this->debts()['overdue_debts'])],
             'documents' => $this->documentRows(),
-            'documents_attached' => [self::row($key, 'عدد الوثائق المرفقة (من 13)', count(DocumentQueries::currentKinds($this->employee->id)).' من '.count(DocumentCatalogue::FILE_KINDS))],
+            'documents_attached' => [self::row($key, 'عدد الوثائق المرفقة (من 13)', count(array_filter(DocumentQueries::currentKinds($this->employee->id), $this->access->seesDocument(...)))
+                .' من '.count(array_filter(array_keys(DocumentCatalogue::FILE_KINDS), $this->access->seesDocument(...))))],
             'completeness' => [self::row($key, 'نسبة اكتمال البيانات', number_format((float) $this->employee->completeness, 2).'%')],
             'missing_fields' => [self::row($key, 'الحقول الناقصة حسب دورة التحديث', $this->missing(), true)],
         };
@@ -183,6 +214,10 @@ final class EmployeeForm
         $rows = [];
 
         foreach (DocumentCatalogue::FILE_KINDS as $kind => $info) {
+            if (! $this->access->seesDocument($kind)) {
+                continue;
+            }
+
             $rows[] = self::row('documents.'.$kind, $info['label'], isset($current[$kind])
                 ? 'مرفقة ('.Carbon::parse($current[$kind])->setTimezone(BusinessDay::timezone())->format('Y-m-d').')' : 'غير مرفقة');
         }
@@ -195,6 +230,12 @@ final class EmployeeForm
         $parts = [];
 
         foreach ($this->employee->missing_fields ?? [] as $cycle => $keys) {
+            $keys = array_filter($keys, fn ($k) => match (true) {
+                $k === EmployeeDerived::SECOND_LEVEL => $this->access->seesField('org_unit_id'),
+                isset(DocumentCatalogue::FILE_KINDS[$k]) => $this->access->seesDocument($k),
+                default => $this->access->seesField($k),
+            });
+
             if ($keys !== []) {
                 $parts[] = Cycle::from($cycle)->label().': '.implode('، ', array_map(fn ($k) => EmployeeDerived::label($k), $keys));
             }
@@ -242,7 +283,7 @@ final class EmployeeForm
         $documents = DocumentQueries::ofConductRecords($latest['conduct']->pluck('id')->all());
         $attendance = $latest['attendance'];
 
-        return [
+        $tables = [
             [
                 'key' => 'movements',
                 'title' => 'آخر 10 حركات مُسجَّلة للفرد (من سجل الحركات)',
@@ -283,6 +324,9 @@ final class EmployeeForm
                 ]],
             ],
         ];
+
+        // Not a register the reader cannot see (D-058).
+        return array_values(array_filter($tables, fn (array $t) => $this->access->seesRegister($t['key'])));
     }
 
     /** @return list<array{key: string, label: string}> */

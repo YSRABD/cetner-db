@@ -16,8 +16,9 @@ Route::middleware(['auth:staff', 'staff.active'])->group(function () {
         Route::get('employees/{employee}/forms/{form}/pdf', [FormController::class, 'pdf'])->whereUuid('employee')->whereIn('form', FormCatalogue::keys());
     });
 
-    // The dashboards and the exports (D-051, D-052): «عرض لوحات القيادة والتقارير وتصديرها».
-    Route::middleware('can:reports.view')->group(function () {
+    // The dashboards and the exports (D-051, D-052): «عرض لوحات القيادة والتقارير وتصديرها»; not for a user kept
+    // from any data (D-058).
+    Route::middleware(['can:reports.view', 'access.full'])->group(function () {
         Route::get('reports/overview', [DashboardController::class, 'overview']);
         Route::get('reports/overview/contracts-ending', [DashboardController::class, 'contractsEnding']);
         Route::get('reports/overview/overdue-reviews', [DashboardController::class, 'overdueReviews']);

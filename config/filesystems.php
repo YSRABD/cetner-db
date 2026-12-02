@@ -39,6 +39,17 @@ return [
         ],
 
         // The employees' documents (D-049): private, outside the web root, never served but by the API.
+        // An import's workbook while it waits for review, to read it again with the uploader's column map (D-058);
+        // removed once the import is decided.
+        'imports' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/imports'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => true,
+            'report' => false,
+        ],
+
         'documents' => [
             'driver' => 'local',
             'root' => storage_path('app/documents'),

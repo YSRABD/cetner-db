@@ -112,7 +112,17 @@ class ImportResource extends JsonResource
              * @var array{create: int, update: int, add: int, correct: int, skip: int}
              */
             'actions' => $actions['total'],
-            /** @var list<array{sheet: string, label: string, name: string, header_row: int, counts: array{total: int, valid: int, review: int, invalid: int, excluded: int}, actions: array{create: int, update: int, add: int, correct: int, skip: int}, columns?: list<array{letter: string, title: string, status: string, target: ?string, target_label: ?string}>}> */
+            /** The import this one was read again from, with the uploader's column map (D-058). */
+            'replaces_id' => $this->replaces_id,
+            /**
+             * The uploader's reading of the titles not recognised: `{sheet: {letter: target}}` (D-058).
+             *
+             * @var array<string, array<string, string>>
+             */
+            'column_map' => (object) ($this->column_map ?? []),
+            /** A sheet waits for its columns: not approved until the uploader says what they are (D-058). */
+            'needs_mapping' => collect($this->sheets ?? [])->contains(fn ($s) => $s['needs_mapping'] ?? false),
+            /** @var list<array{sheet: string, label: string, name: string, header_row: int, hidden: bool, needs_mapping: bool, missing: list<string>, counts: array{total: int, valid: int, review: int, invalid: int, excluded: int}, actions: array{create: int, update: int, add: int, correct: int, skip: int}, columns?: list<array{letter: string, title: string, status: string, target: ?string, target_label: ?string}>}> */
             'sheets' => array_map(function (array $sheet) use ($actions) {
                 $out = [
                     'sheet' => $sheet['sheet'],
@@ -121,18 +131,28 @@ class ImportResource extends JsonResource
                     'name' => $sheet['name'],
                     /** The line of its column titles. */
                     'header_row' => $sheet['header_row'],
+                    /** A register the uploader cannot see: not read (D-058). */
+                    'hidden' => $sheet['hidden'] ?? false,
+                    /** A required column is missing and some titles were not recognised: say what they are (D-058). */
+                    'needs_mapping' => $sheet['needs_mapping'] ?? false,
+                    /** The required columns not found (targets, as `imports/columns/{sheet}` names them). */
+                    'missing' => $sheet['missing'] ?? [],
                     'counts' => $sheet['counts'],
                     'actions' => $actions['sheets'][$sheet['sheet']] ?? self::NO_ACTIONS,
                 ];
 
                 if ($this->withColumns) {
-                    /** matched (imported), computed (a workbook formula, computed here), link (a document link, not imported), unmatched (not known: ignored) */
+                    /** matched (imported), mapped (imported as the uploader said), computed (a workbook formula, computed here), link (a document link, not imported), hidden (a field the uploader cannot see: not read), unmatched (not known: ignored until mapped) */
                     $out['columns'] = $sheet['columns'];
                 }
 
                 return $out;
             }, $this->sheets ?? []),
-            'can_approve' => $this->status === ImportStatus::Pending && $user->hasPermission('entries.review') && (int) (($counts['total'] ?? $empty)['invalid']) === 0,
+            'can_approve' => $this->status === ImportStatus::Pending && $user->hasPermission('entries.review') && (int) (($counts['total'] ?? $empty)['invalid']) === 0
+                && ! collect($this->sheets ?? [])->contains(fn ($s) => $s['needs_mapping'] ?? false)
+                && ($actions['total']['create'] === 0 || $user->hasPermission('identity.review') || ($this->uploader?->hasPermission('identity.review') ?? false)),
+            /** Whether the signed-in user may say what its unrecognised columns are (D-058). */
+            'can_remap' => $this->status === ImportStatus::Pending && $this->uploaded_by === $user->id,
             'can_reject' => $this->status === ImportStatus::Pending && $user->hasPermission('entries.review'),
             'can_cancel' => $this->status === ImportStatus::Pending && $this->uploaded_by === $user->id,
         ];

@@ -14,11 +14,13 @@ class AccessManagementTest extends TestCase
     public function test_each_role_holds_its_defaults_and_the_administrator_holds_everything(): void
     {
         $entry = $this->staffUser(StaffRole::DataEntry);
+        $branch = $this->staffUser(StaffRole::BranchDataEntry);
         $supervisor = $this->staffUser(StaffRole::Supervisor);
         $manager = $this->staffUser(StaffRole::GeneralManager);
         $admin = $this->admin();
 
         $this->assertEqualsCanonicalizing(RolesAndPermissionsSeeder::ROLES['data_entry'], $entry->permissionSlugs());
+        $this->assertEqualsCanonicalizing(RolesAndPermissionsSeeder::ROLES['data_entry'], $branch->permissionSlugs());
         $this->assertEqualsCanonicalizing(RolesAndPermissionsSeeder::ROLES['supervisor'], $supervisor->permissionSlugs());
         $this->assertEqualsCanonicalizing(RolesAndPermissionsSeeder::ROLES['general_manager'], $manager->permissionSlugs());
         $this->assertEqualsCanonicalizing(array_keys(RolesAndPermissionsSeeder::PERMISSIONS), $admin->permissionSlugs());
@@ -33,13 +35,15 @@ class AccessManagementTest extends TestCase
         $this->assertContains('settings.manage', $supervisor->permissionSlugs());
         $this->assertContains('entries.review', $supervisor->permissionSlugs());
         $this->assertNotContains('entries.review', $entry->permissionSlugs());
-        // The supervisor reads, updates and reviews; adds and deletes nothing (D-023).
+        // The supervisor reads, updates, reviews and adds employees (owner, 2 Dec, D-058); deletes nothing (D-023).
         $this->assertContains('employees.update', $supervisor->permissionSlugs());
         $this->assertContains('records.update', $supervisor->permissionSlugs());
-        foreach (['employees.create', 'records.create', 'records.delete', 'documents.manage', 'imports.manage'] as $permission) {
+        $this->assertContains('employees.create', $supervisor->permissionSlugs());
+        foreach (['records.create', 'records.delete', 'documents.manage', 'imports.manage'] as $permission) {
             $this->assertNotContains($permission, $supervisor->permissionSlugs());
         }
-        $this->assertContains('employees.create', $entry->permissionSlugs());
+        // Data entry, central or branch, adds no employee (D-058).
+        $this->assertNotContains('employees.create', $entry->permissionSlugs());
         $this->assertContains('records.delete', $entry->permissionSlugs());
         $this->assertNotContains('users.manage', $supervisor->permissionSlugs());
     }
@@ -60,7 +64,7 @@ class AccessManagementTest extends TestCase
         $this->getJson(self::API.'/permissions')->assertOk()->assertJsonCount(count(RolesAndPermissionsSeeder::PERMISSIONS), 'data')
             ->assertJsonFragment(['slug' => 'employees.view', 'read_only' => true]);
 
-        $this->getJson(self::API.'/roles')->assertOk()->assertJsonCount(4, 'data')
+        $this->getJson(self::API.'/roles')->assertOk()->assertJsonCount(5, 'data')
             ->assertJsonFragment(['slug' => 'system_admin', 'administrator' => true, 'users_count' => 1]);
     }
 

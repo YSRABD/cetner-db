@@ -33,12 +33,14 @@ Route::middleware(['auth:staff', 'staff.active'])->group(function () {
         Route::get('roles', [AccessController::class, 'roles']);
         Route::post('roles/{role:slug}/permissions', [AccessController::class, 'addPermissions']);
         Route::delete('roles/{role:slug}/permissions/{permission:slug}', [AccessController::class, 'removePermission']);
+        Route::put('roles/{role:slug}/visibility', [AccessController::class, 'setVisibility']);
 
         Route::get('users', [StaffUserController::class, 'index']);
         // Adding a staff user: the hiring system's path (D-047).
         Route::post('new', [StaffUserController::class, 'store']);
         Route::get('users/{user}', [StaffUserController::class, 'show'])->whereUuid('user');
         Route::put('users/{user}/role', [StaffUserController::class, 'setRole'])->whereUuid('user');
+        Route::put('users/{user}/unit', [StaffUserController::class, 'setUnit'])->whereUuid('user');
         Route::post('users/{user}/deactivate', [StaffUserController::class, 'deactivate'])->whereUuid('user');
         Route::post('users/{user}/activate', [StaffUserController::class, 'activate'])->whereUuid('user');
         Route::put('users/{user}/password', [StaffUserController::class, 'resetPassword'])->whereUuid('user');

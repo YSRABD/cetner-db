@@ -8,6 +8,7 @@ use App\Modules\Audit\Http\Resources\AuditEventResource;
 use App\Modules\Audit\Models\AuditEvent;
 use App\Modules\Audit\Support\AuditEvents;
 use App\Modules\Audit\Support\AuditTrail;
+use App\Modules\Identity\Support\DataAccess;
 use App\Support\BusinessDay;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,7 +18,8 @@ class AuditEventController extends Controller
 {
     /**
      * The audit log, newest first. `audit.view` reads everything, with the address and device of each event;
-     * `audit.view_related` the operations only, without them (D-057).
+     * `audit.view_related` the operations only, without them (D-057). A user kept from any data sees only their own
+     * events: the others' are about files and fields they may not see (D-058).
      */
     public function index(AuditEventIndexRequest $request): AnonymousResourceCollection
     {
@@ -26,6 +28,7 @@ class AuditEventController extends Controller
 
         $events = AuditEvent::query()
             ->with($operationsOnly ? ['actor'] : ['actor', 'device'])
+            ->when(DataAccess::current()->restricted(), fn ($q) => $q->where('actor_id', $request->user()->id))
             ->when($operationsOnly, fn ($q) => $q->where('category', 'operations'))
             ->when($filters['category'] ?? null, fn ($q, $category) => $q->where('category', $category))
             ->when($filters['event'] ?? null, function ($q, string $event) {

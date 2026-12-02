@@ -21,6 +21,12 @@ class RoleResource extends JsonResource
             /** Takes read-only permissions only. */
             'read_only' => $this->isReadOnly(),
             'permissions' => $this->permissionSlugs(),
+            /** A data entry role's hidden data (D-058); null for the other roles. */
+            'visibility' => $this->isDataEntry() ? [
+                'hidden_fields' => $this->hidden_fields ?? [],
+                'hidden_registers' => $this->hidden_registers ?? [],
+                'hidden_documents' => $this->hidden_documents ?? [],
+            ] : null,
             'users_count' => (int) ($this->users_count ?? 0),
         ];
     }

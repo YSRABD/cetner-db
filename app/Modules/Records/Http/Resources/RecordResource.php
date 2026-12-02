@@ -4,6 +4,7 @@ namespace App\Modules\Records\Http\Resources;
 
 use App\Modules\Employees\Support\ValueLabels;
 use App\Modules\Identity\Http\Resources\StaffUserSummaryResource;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Enums\RecordType;
 use App\Modules\Records\Models\EmployeeRecord;
 use App\Modules\Records\Support\RecordCatalogue;
@@ -58,8 +59,9 @@ class RecordResource extends JsonResource
                 'id' => $this->employee_id,
                 'personal_number' => $employee?->personal_number,
                 'full_name' => $employee?->fullName(),
-                'org_unit' => $employeeLabels->ref('org_unit_id', $employee?->org_unit_id),
-                'job_title' => $employeeLabels->ref('job_title_id', $employee?->job_title_id),
+                // Null when the user cannot see it (D-058).
+                'org_unit' => DataAccess::current()->seesField('org_unit_id') ? $employeeLabels->ref('org_unit_id', $employee?->org_unit_id) : null,
+                'job_title' => DataAccess::current()->seesField('job_title_id') ? $employeeLabels->ref('job_title_id', $employee?->job_title_id) : null,
             ],
             /** approved («معتمد») or pending («قيد التدقيق»: an addition waiting for review, counted nowhere yet). */
             'review_status' => $pending = ($this->getAttribute('review_status') ?? 'approved'),

@@ -22,6 +22,7 @@ use App\Modules\Documents\Support\DocumentSlots;
 use App\Modules\Documents\Support\DocumentStorage;
 use App\Modules\Employees\Http\Requests\DecisionRequest;
 use App\Modules\Employees\Models\Employee;
+use App\Modules\Identity\Support\DataAccess;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -35,7 +36,10 @@ class DocumentController extends Controller
     /** The 13 attachments (in the field guide's settings) and the conduct record's document. */
     public function kinds(): AnonymousResourceCollection
     {
-        return DocumentKindResource::collection(DocumentSlots::kinds());
+        // Not the kinds the user cannot see (D-058).
+        $access = DataAccess::current();
+
+        return DocumentKindResource::collection(array_values(array_filter(DocumentSlots::kinds(), fn (DocumentKind $k) => $access->seesDocument($k->key))));
     }
 
     /**
@@ -44,18 +48,22 @@ class DocumentController extends Controller
      */
     public function employee(Employee $employee): array
     {
+        $access = DataAccess::current();
+        $access->ensureEmployee($employee);
         $slots = DocumentSlots::of($employee->getKey());
+        // The kinds the user sees (D-058).
+        $kinds = array_values(array_filter($slots['kinds'], fn (DocumentKind $k) => $access->seesDocument($k->key)));
 
         return [
             'data' => [
-                /** Of the 13, how many have a current file. */
-                'attached' => $slots['current']->count(),
-                'total' => count(DocumentCatalogue::FILE_KINDS),
+                /** Of the 13 (of those seen), how many have a current file. */
+                'attached' => $slots['current']->filter(fn ($d) => $access->seesDocument($d->kind))->count(),
+                'total' => count($kinds),
                 'slots' => DocumentSlotResource::collection(array_map(fn (DocumentKind $kind) => new DocumentSlot(
                     $kind, $slots['current'][$kind->key] ?? null, ($slots['pending'][$kind->key] ?? collect())->values(),
-                ), $slots['kinds'])),
-                /** The conduct records' documents (current and waiting): each with its `conduct_record_id`. */
-                'conduct' => DocumentResource::collection($slots['conduct']),
+                ), $kinds)),
+                /** The conduct records' documents (current and waiting): each with its `conduct_record_id`; empty when the conduct register is hidden. */
+                'conduct' => DocumentResource::collection($access->seesDocument(DocumentCatalogue::CONDUCT) ? $slots['conduct'] : collect()),
             ],
         ];
     }
@@ -64,10 +72,13 @@ class DocumentController extends Controller
     public function history(DocumentHistoryRequest $request, Employee $employee): AnonymousResourceCollection
     {
         $f = $request->validated();
+        $access = DataAccess::current();
+        $access->ensureEmployee($employee);
 
         $documents = EmployeeDocument::query()
             ->with(self::RELATIONS)
             ->where('employee_id', $employee->getKey())
+            ->whereNotIn('kind', $access->hiddenDocuments())
             ->when($f['kind'] ?? null, fn ($q, $kind) => $q->where('kind', $kind))
             ->orderByDesc('uploaded_at')->orderByDesc('id')
             ->paginate((int) ($f['per_page'] ?? 25))->withQueryString();
@@ -83,6 +94,9 @@ class DocumentController extends Controller
     public function store(UploadDocumentRequest $request, Employee $employee, UploadDocument $action): DocumentResource
     {
         $v = $request->validated();
+        $access = DataAccess::current();
+        $access->ensureEmployee($employee);
+        $access->ensureDocument($v['kind']);
         $document = $action->handle($employee, $v['kind'], $request->file('file'), $v['conduct_record_id'] ?? null, $v['note'] ?? null, $request->user());
 
         return new DocumentResource($document->load(self::RELATIONS));
@@ -94,8 +108,11 @@ class DocumentController extends Controller
         $f = $request->validated();
         $status = $f['status'] ?? 'pending';
 
-        $documents = EmployeeDocument::query()
+        $access = DataAccess::current();
+
+        $documents = $access->limitByEmployee(EmployeeDocument::query(), 'employee_id')
             ->with(self::RELATIONS)
+            ->whereNotIn('kind', $access->hiddenDocuments())
             ->where('status', $status)
             ->when($f['kind'] ?? null, fn ($q, $kind) => $q->where('kind', $kind))
             ->when($f['employee_id'] ?? null, fn ($q, $id) => $q->where('employee_id', $id))
@@ -109,6 +126,8 @@ class DocumentController extends Controller
 
     public function show(EmployeeDocument $document): DocumentResource
     {
+        $this->ensureSeen($document);
+
         return new DocumentResource($document->load(self::RELATIONS));
     }
 
@@ -118,6 +137,8 @@ class DocumentController extends Controller
      */
     public function download(DownloadDocumentRequest $request, EmployeeDocument $document): StreamedResponse
     {
+        $this->ensureSeen($document);
+
         if (! $document->hasContent()) {
             abort(410, __('documents.content_gone', ['state' => EmployeeDocument::stateLabel($document->state())]));
         }
@@ -159,6 +180,14 @@ class DocumentController extends Controller
     public function reject(DecisionRequest $request, EmployeeDocument $document, DecideDocument $action): DocumentResource
     {
         return new DocumentResource($action->reject($document, $request->user(), (string) $request->note())->load(self::RELATIONS));
+    }
+
+    /** A document of a kind and a file the user sees (D-058); otherwise it does not exist. */
+    private function ensureSeen(EmployeeDocument $document): void
+    {
+        $access = DataAccess::current();
+        $access->ensureDocument($document->kind);
+        $access->ensureEmployee($document->employee);
     }
 
     /** Take back one's own waiting upload. */

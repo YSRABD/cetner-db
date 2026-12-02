@@ -10,6 +10,7 @@ use App\Modules\Employees\Support\FieldRules;
 use App\Modules\Employees\Support\FieldValues;
 use App\Modules\Employees\Support\IdentityLock;
 use App\Modules\Employees\Support\ValueLabels;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Imports\Enums\Duplicates;
 use App\Modules\Imports\Enums\ImportSheet;
 use App\Modules\Imports\Enums\RowStatus;
@@ -51,10 +52,27 @@ final class ImportStager
     /** @var list<string> */
     private array $refusals = [];
 
-    public function __construct(private readonly Duplicates $duplicates)
-    {
+    /** A sheet waits for the uploader to say what its unrecognised columns are (D-058). */
+    private bool $needsMapping = false;
+
+    private readonly DataAccess $access;
+
+    /**
+     * @param  DataAccess|null  $access  what the uploader sees (D-058): hidden columns and registers are not read, a branch
+     *                                   uploader's rows are their branch's
+     * @param  bool  $canAdd  whether the uploader adds employees (`employees.create`); otherwise a new file is an error
+     * @param  array<string, array<string, string>>  $columnMap  sheet => column letter => target key: the uploader's
+     *                                                           reading of titles not recognised
+     */
+    public function __construct(
+        private readonly Duplicates $duplicates,
+        ?DataAccess $access = null,
+        private readonly bool $canAdd = true,
+        private readonly array $columnMap = [],
+    ) {
         $this->lookups = new ImportLookups;
         $this->labels = new ValueLabels;
+        $this->access = $access ?? DataAccess::everything();
     }
 
     /**
@@ -80,15 +98,23 @@ final class ImportStager
             throw ValidationException::withMessages(['file' => $this->refusals]);
         }
 
-        if ($this->rows === []) {
+        if ($this->rows === [] && ! $this->needsMapping) {
             throw ValidationException::withMessages(['file' => __('imports.nothing_to_import')]);
         }
 
-        return ['sheets' => $this->sheets, 'rows' => $this->rows, 'counts' => self::counts($this->rows)];
+        return ['sheets' => $this->sheets, 'rows' => $this->rows, 'counts' => self::counts($this->rows), 'needs_mapping' => $this->needsMapping];
     }
 
     private function readSheet(WorkbookReader $reader, ImportSheet $sheet, string $name): void
     {
+        // A register the uploader cannot see is not read (D-058).
+        if ($sheet !== ImportSheet::Employees && ! $this->access->seesRegister($sheet->recordType())) {
+            $this->sheets[] = ['sheet' => $sheet->value, 'label' => $sheet->label(), 'name' => $name, 'header_row' => 0, 'hidden' => true,
+                'needs_mapping' => false, 'missing' => [], 'columns' => [], 'counts' => self::counts([])['total']];
+
+            return;
+        }
+
         $columns = [];
         $headerRow = 0;
         $raw = [];
@@ -105,12 +131,26 @@ final class ImportStager
             return;
         }
 
+        $columns = $this->readColumns($sheet, $columns);
         $targets = array_column(array_filter($columns, fn ($c) => $c['target'] !== null), 'target');
         $keys = array_map(fn ($t) => ImportColumns::key($t), $targets);
-        $missing = array_filter(ImportColumns::required($sheet), fn ($t) => ! in_array(ImportColumns::key($t), $keys, true));
+        $missing = array_filter(ImportColumns::required($sheet), fn ($t) => ! in_array(ImportColumns::key($t), $keys, true)
+            && ! ($t[0] === ImportColumns::FIELD && $sheet === ImportSheet::Employees && ! $this->access->seesField($t[1])));
 
         if ($missing !== []) {
-            $this->refusals[] = __('imports.missing_columns', ['sheet' => $name, 'columns' => implode('، ', array_map(fn ($t) => '«'.ImportColumns::label($sheet, $t).'»', $missing))]);
+            $labels = array_map(fn ($t) => '«'.ImportColumns::label($sheet, $t).'»', $missing);
+
+            // A title not recognised may be the missing column: the uploader says which (D-058). With none, refused.
+            if (array_filter($columns, fn ($c) => $c['status'] === 'unmatched') === []) {
+                $this->refusals[] = __('imports.missing_columns', ['sheet' => $name, 'columns' => implode('، ', $labels)]);
+
+                return;
+            }
+
+            $this->needsMapping = true;
+            $this->sheets[] = ['sheet' => $sheet->value, 'label' => $sheet->label(), 'name' => $name, 'header_row' => $headerRow, 'hidden' => false,
+                'needs_mapping' => true, 'missing' => array_values(array_map(fn ($t) => ImportColumns::key($t), $missing)),
+                'columns' => $this->describeColumns($sheet, $columns), 'counts' => self::counts([])['total']];
 
             return;
         }
@@ -160,21 +200,66 @@ final class ImportStager
             'label' => $sheet->label(),
             'name' => $name,
             'header_row' => $headerRow,
-            'columns' => array_map(fn ($c) => [
-                'letter' => $c['letter'],
-                'title' => $c['title'],
-                /** matched (imported), computed (a formula: computed here), link (not imported), unmatched (not known: ignored) */
-                'status' => match (true) {
-                    $c['target'] === null => 'unmatched',
-                    $c['target'][0] === ImportColumns::COMPUTED => 'computed',
-                    $c['target'][0] === ImportColumns::LINK => 'link',
-                    default => 'matched',
-                },
-                'target' => $c['target'] === null || $c['target'][0] === ImportColumns::COMPUTED ? null : ImportColumns::key($c['target']),
-                'target_label' => $c['target'] === null || $c['target'][0] === ImportColumns::COMPUTED ? null : ImportColumns::label($sheet, $c['target']),
-            ], $columns),
+            'hidden' => false,
+            'needs_mapping' => false,
+            'missing' => [],
+            'columns' => $this->describeColumns($sheet, $columns),
             'counts' => self::counts($staged)['total'],
         ];
+    }
+
+    /**
+     * What each column is read as: by its title, by the uploader's map, and not at all when it holds a field the
+     * uploader cannot see (D-058). Each gets a `status`.
+     *
+     * @param  list<array{index: int, letter: string, title: string, target: ?array{0: string, 1: string|int|null}}>  $columns
+     * @return list<array{index: int, letter: string, title: string, target: ?array{0: string, 1: string|int|null}, status: string}>
+     */
+    private function readColumns(ImportSheet $sheet, array $columns): array
+    {
+        $map = $this->columnMap[$sheet->value] ?? [];
+
+        return array_map(function (array $c) use ($sheet, $map) {
+            $status = null;
+
+            if (isset($map[$c['letter']]) && ($target = ImportColumns::fromKey($sheet, $map[$c['letter']])) !== null) {
+                [$c['target'], $status] = [$target, 'mapped'];
+            }
+
+            $hidden = $c['target'] !== null && $sheet === ImportSheet::Employees && match ($c['target'][0]) {
+                ImportColumns::FIELD => ! $this->access->seesField($c['target'][1]),
+                ImportColumns::ORG_LEVEL => ! $this->access->seesField('org_unit_id'),
+                ImportColumns::WORK_LEVEL => ! $this->access->seesField('current_work_unit_id'),
+                ImportColumns::LINK => ! $this->access->seesDocument($c['target'][1]),
+                default => false,
+            };
+
+            if ($hidden) {
+                [$c['target'], $status] = [null, 'hidden'];
+            }
+
+            $c['status'] = $status ?? match (true) {
+                $c['target'] === null => 'unmatched',
+                $c['target'][0] === ImportColumns::COMPUTED => 'computed',
+                $c['target'][0] === ImportColumns::LINK => 'link',
+                default => 'matched',
+            };
+
+            return $c;
+        }, $columns);
+    }
+
+    /** @return list<array{letter: string, title: string, status: string, target: ?string, target_label: ?string}> */
+    private function describeColumns(ImportSheet $sheet, array $columns): array
+    {
+        return array_map(fn ($c) => [
+            'letter' => $c['letter'],
+            'title' => $c['title'],
+            /** matched (imported), mapped (imported as the uploader said), computed (a formula: computed here), link (not imported), hidden (a field the uploader cannot see: not read), unmatched (not known: ignored until mapped) */
+            'status' => $c['status'],
+            'target' => $c['target'] === null || $c['target'][0] === ImportColumns::COMPUTED ? null : ImportColumns::key($c['target']),
+            'target_label' => $c['target'] === null || $c['target'][0] === ImportColumns::COMPUTED ? null : ImportColumns::label($sheet, $c['target']),
+        ], $columns);
     }
 
     // ── The employees ───────────────────────────────────────────────────────────────────────────────────────────
@@ -197,8 +282,9 @@ final class ImportStager
         $nationals = array_values(array_unique(array_filter(array_map(fn ($r) => $r['values']['national_number'] ?? null, $rows))));
         $stored = [];
 
+        // A file outside a branch uploader's branch is unknown to them (D-058).
         foreach (array_chunk($numbers, 1000) as $chunk) {
-            foreach (Employee::query()->whereIn('personal_number', $chunk)->get() as $e) {
+            foreach ($this->access->limitEmployees(Employee::query()->whereIn('personal_number', $chunk))->get() as $e) {
                 $stored[$e->personal_number] = $e;
             }
         }
@@ -258,7 +344,9 @@ final class ImportStager
                 }
 
                 if (isset($nationalOwners[$nn]) && $nationalOwners[$nn] !== $number) {
-                    $issues[] = self::issue('error', 'field:national_number', __('imports.national_number_taken', ['number' => $nn, 'other' => $nationalOwners[$nn] ?? '—']));
+                    $issues[] = self::issue('error', 'field:national_number', __('imports.national_number_taken', ['number' => $nn,
+                        // Not a number a branch uploader may not see (D-058).
+                        'other' => $this->access->scoped() ? '—' : ($nationalOwners[$nn] ?? '—')]));
                 }
             }
 
@@ -274,8 +362,14 @@ final class ImportStager
                 $existing = null;
             }
 
+            if ($existing === null && ! $this->canAdd && $number !== null) {
+                // Data entry updates files and adds none (owner, 2 Dec, D-058).
+                $issues[] = self::issue('error', 'field:personal_number', __('imports.cannot_add', ['number' => $number]));
+            }
+
             if ($existing === null) {
-                $missing = array_filter(['national_number', 'first_name', 'father_name', 'family_name'], fn ($k) => ($values[$k] ?? null) === null && ! self::hasError($issues, 'field:'.$k));
+                $missing = array_filter(['national_number', 'first_name', 'father_name', 'family_name'], fn ($k) => ($values[$k] ?? null) === null && ! self::hasError($issues, 'field:'.$k)
+                    && $this->access->seesField($k));
 
                 if ($missing !== []) {
                     $issues[] = self::issue('error', null, __('imports.new_file_missing', ['fields' => implode('، ', array_map(fn ($k) => '«'.FieldCatalogue::get($k)['label'].'»', $missing))]));
@@ -442,6 +536,9 @@ final class ImportStager
 
         if ($error !== null) {
             $issues[] = self::issue('error', 'org_level:1', $error);
+        } elseif ($unit !== null && ! $this->access->seesUnit($unit)) {
+            // A branch uploader keeps their files in their branch (D-058).
+            $issues[] = self::issue('error', 'org_level:1', __('identity.unit_outside_branch'));
         } elseif ($unit !== null) {
             $values['org_unit_id'] = $unit;
         }
@@ -628,7 +725,7 @@ final class ImportStager
         $stored = [];
 
         foreach (array_chunk($numbers, 1000) as $chunk) {
-            foreach (Employee::query()->whereIn('personal_number', $chunk)->get(['id', 'personal_number', 'file_status', 'first_name', 'father_name', 'family_name']) as $e) {
+            foreach ($this->access->limitEmployees(Employee::query()->whereIn('personal_number', $chunk))->get(['id', 'personal_number', 'file_status', 'first_name', 'father_name', 'family_name']) as $e) {
                 $stored[$e->personal_number] = $e;
             }
         }
@@ -692,6 +789,10 @@ final class ImportStager
                 $fullName = $stored[$number]->fullName();
             } else {
                 $issues[] = self::issue('error', 'personal_number', __('imports.employee_unknown', ['number' => $number]));
+            }
+
+            if (isset($values['new_org_unit_id']) && ! $this->access->seesUnit((int) $values['new_org_unit_id'])) {
+                $issues[] = self::issue('error', 'field:new_org_unit_id', __('identity.unit_outside_branch'));
             }
 
             if ($r['name_check'] !== null && $name !== null && ArabicText::searchKey($r['name_check']) !== $name) {

@@ -16,8 +16,9 @@ final class RegisterStaffUser
     public function handle(array $data, Role $role, ?StaffUser $actor, string $via = 'api'): StaffUser
     {
         ManageStaffAccess::guardAdministratorRole($role, $actor);
+        $unitId = ManageStaffAccess::unitFor($role, isset($data['unit_id']) ? (int) $data['unit_id'] : null);
 
-        return DB::transaction(function () use ($data, $role, $actor, $via) {
+        return DB::transaction(function () use ($data, $role, $actor, $via, $unitId) {
             $user = new StaffUser([
                 'username' => $data['username'],
                 'first_name' => trim($data['first_name']),
@@ -32,6 +33,7 @@ final class RegisterStaffUser
                 'role_id' => $role->getKey(),
                 'role_assigned_by' => $actor?->getKey(),
                 'role_assigned_at' => now(),
+                'unit_id' => $unitId,
                 'is_active' => $active,
                 'deactivated_at' => $active ? null : now(),
                 'deactivated_by' => $active ? null : $actor?->getKey(),
@@ -42,6 +44,7 @@ final class RegisterStaffUser
                 'staff_user_id' => $user->getKey(),
                 'username' => $user->username,
                 'role' => $role->slug,
+                'unit_id' => $unitId,
                 'is_active' => $active,
                 'via' => $via,
             ]);

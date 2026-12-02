@@ -1,10 +1,10 @@
 # HR Backend: Technical Documentation (نظام إدارة القوى البشرية)
 
-Status: **Step 8.3** (Step 1: foundation, staff identity and roles, device-bound login, access and user management,
+Status: **Step 8.4** (Step 1: foundation, staff identity and roles, device-bound login, access and user management,
 audit log; Step 2: settings; Step 3: the employee's file with review, history, identity lock and cycles; Step 4: the
 four records with their review and the status report's year; Step 5: the employees' documents; Step 6: the forms,
 the dashboards and the exports; Step 7: the import of the owner's workbook and the Docker deployment; Step 8: the
-frontend's feedback, with the security guide's applicable parts in 8.3).
+frontend's feedback, with the security guide's applicable parts in 8.3 and the owner's data entry rules in 8.4).
 Updated at the end of every step.
 
 Audience: developers joining or reviewing the backend.
@@ -122,18 +122,20 @@ app/
 └── Modules/
     ├── Identity/
     │   ├── Actions/        RegisterDevice, ApproveDevice, RevokeDevice, IssueLoginChallenge, LoginStaff,
-    │   │                   ManageRolePermissions, ManageStaffAccess, RegisterStaffUser
+    │   │                   ManageRolePermissions, ManageRoleVisibility, ManageStaffAccess, RegisterStaffUser
     │   ├── Console/        ApproveDeviceCommand (staff:approve-device), CreateAdminCommand (staff:create-admin)
-    │   ├── Database/       Migrations (2), Seeders (RolesAndPermissionsSeeder, DevUsersSeeder)
+    │   ├── Database/       Migrations (4), Seeders (RolesAndPermissionsSeeder, DevUsersSeeder)
     │   ├── Enums/          DeviceStatus, StaffRole
     │   ├── Http/
     │   │   ├── Controllers/ StaffAuthController, StaffDeviceController, AccessController, StaffUserController
-    │   │   ├── Middleware/  EnsureStaffIsActive, RequireAnyPermission
+    │   │   ├── Middleware/  EnsureStaffIsActive, RequireAnyPermission, RequireFullAccess (D-058)
     │   │   ├── Requests/    Register device, Challenge, Login, Approve device, Reason, Device index,
-    │   │   │                Add role permissions, Set user role, User index, Register user, Reset password
+    │   │   │                Add role permissions, Set role visibility, Set user role, Set user unit, User index,
+    │   │   │                Register user, Reset password
     │   │   └── Resources/   StaffUser, StaffUserSummary, Role, Permission, StaffDevice, DeviceRegistration, Login
     │   ├── Models/         StaffUser, Role, Permission, StaffDevice, DeviceLoginChallenge, AccessToken
-    │   ├── Support/        Username, StaffPassword, DeviceCrypto, AccessInvariants, LoginResult
+    │   ├── Support/        Username, StaffPassword, DeviceCrypto, AccessInvariants, LoginResult,
+    │   │                   DataAccess (what a data entry user sees, D-058)
     │   └── routes.php
     ├── Settings/
     │   ├── Actions/        ManageListItems, ManageOrgUnits, ManageHolidays, UpdateWorkSettings
@@ -293,10 +295,12 @@ approved device per user (a revoked device frees the slot and stays as history).
 `✓` = given by the role by default. The system administrator holds every permission, always (computed, not stored,
 not editable). The general manager's role takes read-only permissions only.
 
+Central and branch data entry hold the same defaults (the "Data entry" column).
+
 | Permission | Read-only | Data entry | Supervisor | General manager | System admin |
 | ---------- | :-------: | :--------: | :--------: | :-------------: | :----------: |
 | `employees.view` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `employees.create` | | ✓ | — | — | ✓ |
+| `employees.create` | | — | ✓ (waits for the administrator) | — | ✓ |
 | `employees.update` | | ✓ | ✓ | — | ✓ |
 | `entries.review` | | — | ✓ | — | ✓ |
 | `identity.review` | | — | — | — | ✓ |
@@ -314,9 +318,27 @@ not editable). The general manager's role takes read-only permissions only.
 | `users.manage` | | — | — | — | ✓ |
 | `devices.approve` | | — | — | — | ✓ |
 
-Role slugs: `data_entry`, `supervisor`, `general_manager`, `system_admin` (`App\Modules\Identity\Enums\StaffRole`). The seeder
+Role slugs: `data_entry` («مدخل بيانات مركزي»), `branch_data_entry` («مدخل بيانات فرع»), `supervisor` («المدقق»),
+`general_manager`, `system_admin` (`App\Modules\Identity\Enums\StaffRole`). The seeder
 (`RolesAndPermissionsSeeder::PERMISSIONS`, `ROLES`) upserts the catalogue and gives a role its defaults only when the
 role is first created; afterwards the administrator owns the data (D-015).
+
+**What data entry sees (D-058, `DataAccess`).** Every other role sees everything. For the two data entry roles:
+
+- **Branch data entry** sees the files whose «جهة العمل» (`employees.org_unit_id`) is their unit (`staff_users.unit_id`)
+  or a unit under it. Any other file, and any file not yet approved, does not exist for them (404): reading it, its
+  history, forms, documents and records, changing it, a record or document about it. Lists, registers, queues, badges
+  and contract reminders hold their branch's only. They cannot move a file or a movement's new unit out of their
+  branch (422 `identity.unit_outside_branch`). A branch user without a unit sees nothing.
+- **Each data entry role hides** what the administrator lists on it: `hidden_fields` (any field but the personal
+  number and the three names), `hidden_registers` (movements, attendance, conduct, debts with its payments) and
+  `hidden_documents` (the 13 attachments; the conduct records' documents follow the conduct register). A hidden field
+  is left out of the file, the list (null), the field guide, the history, the change queue's items, the forms and the
+  imports; what is made of it is null too (age, service, contract days left, warnings, missing fields); a filter, an
+  order or a search by it is refused (422), and so is a value for it (422 `identity.field_hidden`). A hidden register
+  or document kind does not exist for them (404).
+- **Anyone kept from any data** (a branch, or anything hidden) does not get the dashboards and exports (403, whatever
+  the permissions), sees only their own imports, and only their own events in the audit log.
 
 `StaffUser::permissionSlugs()` is the role's permissions (all for the administrator, none without a role), cached on
 the instance; `refresh()` and `forgetPermissions()` clear it. `Gate::before` answers a permission slug with `true`
@@ -331,6 +353,9 @@ when held, otherwise `null`.
 - Nobody deactivates themselves: 422 on `user`. Deactivating deletes every token of the user.
 - A new password (a forgotten one) deletes every token of the user; the device stays approved.
 - Removing a permission a role does not hold: 404.
+- A branch data entry user needs a unit that is not archived; the other roles take none (422 `unit_id`); changing a
+  user's role away from branch clears it (D-058).
+- Only the two data entry roles hide data; the personal number and the three names are never hidden (422).
 - Every change is audited (`access.*`, section 8).
 
 ### 7.5 API reference
@@ -353,7 +378,7 @@ Interactive documentation: `/docs/api` (local only, D-021).
 | Method | Path | Permission | Purpose |
 | ------ | ---- | ---------- | ------- |
 | POST | `/auth/logout` | none | End this session |
-| GET | `/auth/me` | none | The user with role and permissions |
+| GET | `/auth/me` | none | The user with role, permissions, `unit` and `data_access` (`scoped`, `hidden_fields`, `hidden_registers`, `hidden_documents`, D-058) |
 
 **Devices** (`devices.approve`)
 
@@ -368,13 +393,15 @@ Interactive documentation: `/docs/api` (local only, D-021).
 | Method | Path | Purpose |
 | ------ | ---- | ------- |
 | GET | `/permissions` | The catalogue with `read_only` |
-| GET | `/roles` | Each role: `slug`, `label`, `administrator`, `read_only`, `permissions`, `users_count` |
+| GET | `/roles` | Each role: `slug`, `label`, `administrator`, `read_only`, `permissions`, `visibility` (`{hidden_fields, hidden_registers, hidden_documents}` for the data entry roles, null otherwise), `users_count` |
 | POST | `/roles/{role}/permissions` | `permissions: [slug]` |
 | DELETE | `/roles/{role}/permissions/{permission}` | Remove one (404 when not held) |
+| PUT | `/roles/{role}/visibility` | A data entry role's hidden data (D-058): `hidden_fields` (`field-definitions` keys), `hidden_registers` (`movements`, `attendance`, `conduct`, `debts`), `hidden_documents` (`document-kinds` keys); each list replaces the role's; 422 for another role |
 | GET | `/users` | By username; `q` (username, names, personal number in any digits), `role`, `is_active`, `per_page` |
-| POST | `/new` | Add a staff user (the hiring system's path, D-047): `username`, `first_name`, `last_name`, `personal_number`, `role`, `is_active` (optional), `password` + `password_confirmation`. 201 |
-| GET | `/users/{user}` | One user with the effective permissions |
-| PUT | `/users/{user}/role` | `role`: replaces the one role |
+| POST | `/new` | Add a staff user (the hiring system's path, D-047): `username`, `first_name`, `last_name`, `personal_number`, `role`, `unit_id` (branch data entry only, required there), `is_active` (optional), `password` + `password_confirmation`. 201 |
+| GET | `/users/{user}` | One user with the effective permissions, `unit` and `data_access` |
+| PUT | `/users/{user}/role` | `role`, `unit_id` (as above): replaces the one role |
+| PUT | `/users/{user}/unit` | `unit_id`: move a branch data entry user to another unit (D-058) |
 | POST | `/users/{user}/deactivate` | `reason` (not yourself) |
 | POST | `/users/{user}/activate` | Reactivate |
 | PUT | `/users/{user}/password` | `password` + `password_confirmation`: a forgotten password |
@@ -500,6 +527,8 @@ Events of Step 1:
 | `access.user_deactivated` | إيقاف مستخدم | with the reason |
 | `access.user_activated` | إعادة تفعيل مستخدم | |
 | `access.password_reset` | تعيين كلمة مرور جديدة لمستخدم | |
+| `access.unit_changed` | تغيير جهة مدخل بيانات فرع | from, to (D-058; a role change records its units too) |
+| `access.role_visibility_changed` | تغيير ما يُخفى عن دور | the role, from, to (D-058) |
 
 | Method | Path | Permission | Purpose |
 | ------ | ---- | ---------- | ------- |
@@ -703,12 +732,16 @@ the field in Arabic. A list item or unit must be active (an archived one already
 
 | Who | Adds a file | Changes a file | Confirms a cycle | Approves, refuses | Locks an identity |
 | --- | ----------- | -------------- | ---------------- | ----------------- | ----------------- |
-| Data entry | waits | waits | waits | no | no |
-| Supervisor | no | at once (identity: waits for the administrator) | at once | yes, not identity, not their own | no |
+| Data entry (central, branch) | no (D-058) | waits | waits | no | no |
+| Supervisor | waits for the administrator (D-058) | at once (identity: waits for the administrator) | at once | yes, not identity, not their own | no |
 | General manager | no | no | no | no | no |
 | Administrator | at once (locks) | at once | at once | yes, identity too (locks), not their own | yes |
 
 - A new file needs «الرقم الذاتي», «الرقم الوطني» and the three names (D-047; the national number: owner, 25 Nov).
+- A new file is all identity (owner, 2 Dec, D-058): the supervisor's addition waits with `needs_identity_review`, for
+  the administrator, whose approval locks it; the administrator's own applies at once and locks it. Since then an
+  unlocked approved file comes only from an import.
+- What data entry cannot see, it cannot send; a branch user's file stays in their branch (section 7.3).
 - The owner's tightened rules (1 Dec, D-056): the national number 11 to 20 digits, «رقم القيد» 1 to 10 digits, the
   height 30 to 300 cm, in the field rules (an Arabic 422) and in the database. A server migrated before them gets the
   database checks where no file breaks them; `php artisan employees:tighten-checks` lists the files that do and adds
@@ -1112,7 +1145,9 @@ page), `RecordsExport` (1,000 records a page, the register's query), `MovementsS
 **`imports`**: `id`, `file_name`, `size_bytes`, `sha256`, `duplicates` (skip, update), `status` (pending, applying,
 approved, failed, rejected, cancelled), `sheets` (jsonb: each sheet's kind, name, header row, columns and counts),
 `counts` (jsonb: the totals and by sheet), `uploaded_by`, `uploaded_at`, `decided_by`, `decided_at`,
-`decision_note`, `applied_at`, `applied` (jsonb: what it made), `failure` (jsonb: sheet, line, message), timestamps.
+`decision_note`, `applied_at`, `applied` (jsonb: what it made), `failure` (jsonb: sheet, line, message),
+`column_map` (jsonb: sheet => letter => target, the uploader's reading of titles not recognised, D-058),
+`replaces_id` (the import it was read again from, D-058), timestamps.
 CHECKs on the status, the duplicates, the hash, a decision for anything not pending, a reason for a refusal,
 `applied_at` exactly when approved; one import of a file being applied or approved (partial unique index on the
 hash).
@@ -1122,7 +1157,8 @@ update, add, correct, skip), `personal_number`, `employee_id`, `record_id`, `cel
 => normal value; a file's `_reviews`: cycle => date), `changes` (field => from, to), `issues`
 (`[{level, field, message}]`). Unique by import, sheet and line.
 
-Trigger `imports_guard`: no DELETE or TRUNCATE of either; what was uploaded never changes; a decided import is not
+Trigger `imports_guard`: no DELETE or TRUNCATE of either; what was uploaded never changes (with its column map and the
+import it replaces); a decided import is not
 decided again; one being applied ends approved or failed; a staged row changes only to learn what it made.
 `employee_change_sets.import_id` and `record_change_sets.import_id` mark what an import wrote.
 
@@ -1137,14 +1173,32 @@ decided again; one being applied ends approved or failed; a staged row changes o
 | `ImportStager` | The rules of section 15.3, a fixed number of queries per sheet: the values with `FieldValues` / `RecordValues` (the items found active already), the stored employees, numbers and records read in chunks of 1,000 |
 
 `StageImport` refuses a file that is not an .xlsx or holds `xl/vbaProject.bin`, one already imported or waiting, and
-whatever `ImportStager` refuses; it writes the import and its rows (500 an insert).
+whatever `ImportStager` refuses; it writes the import and its rows (500 an insert), and keeps the workbook on the
+`imports` disk (`storage/app/private/imports/{id}.xlsx`) until the import is decided (D-058).
+
+**Read as the uploader may (D-058).** `ImportStager` takes the uploader's `DataAccess`, whether they add employees
+(`employees.create`) and the column map:
+
+- a column holding a field, unit levels or a document link the uploader cannot see is `hidden` (not read); a
+  register they cannot see is a sheet with `hidden: true`, not read;
+- a branch uploader's stored files are their branch's: another branch's number reads as a file to add; a unit or a
+  movement's new unit outside the branch is an error;
+- a row that would add a file is an error (`imports.cannot_add`) when the uploader adds none (data entry).
+
+**A title not recognised (D-058).** A column whose title is not known is `unmatched`: its values are not read. When a
+required column is missing and some titles were not recognised, the sheet is not refused but waits
+(`needs_mapping`, `missing`: the targets not found), and the import cannot be approved. The uploader says what the
+columns are (`POST /imports/{id}/columns`, the targets from `GET /imports/columns/{sheet}`): the kept workbook is read
+again as a new import with the map (`column_map`, `replaces_id`), its columns `mapped`, and the one before is
+cancelled. A target is taken once, and not when a title already gives it. With no unrecognised title, a missing
+column still refuses the file.
 
 ### 15.3 What a row can be
 
 | Sheet | «غير صالحة» | «تحتاج مراجعة» | «مستبعدة» |
 | ----- | ----------- | -------------- | --------- |
-| Employees | a value against its rules; not in its list, or archived; a unit path not in the structure (or with a gap); the number empty or twice in the file; the national number twice, another stored file's, or waiting elsewhere; a new file without its national number or three names; a contract ending before it starts; a review date in the future; (update) a locked identity value that differs | the same name and birth date as a stored file or another line; «مسرح» without «تاريخ التسريح»; «فعال» but gone; a phone typed as a number; (update) a file with changes waiting | (skip) a stored employee: its differences listed; (update) nothing differs |
-| Registers | the number empty, unknown, not approved, or its file invalid in this import; a value against its rules; a register's rule (D-042); a month twice in the file | «اسم الموظف» not the file's; a movement's typed days not its period's; the same as another line | a record identical to a stored one; (skip) a stored month, its differences listed |
+| Employees | a value against its rules; not in its list, or archived; a unit path not in the structure (or with a gap), or outside a branch uploader's branch; a new file from an uploader who adds none (D-058); the number empty or twice in the file; the national number twice, another stored file's, or waiting elsewhere; a new file without its national number or three names; a contract ending before it starts; a review date in the future; (update) a locked identity value that differs | the same name and birth date as a stored file or another line; «مسرح» without «تاريخ التسريح»; «فعال» but gone; a phone typed as a number; (update) a file with changes waiting | (skip) a stored employee: its differences listed; (update) nothing differs |
+| Registers | the number empty, unknown (or another branch's, D-058), not approved, or its file invalid in this import; a movement's new unit outside a branch uploader's branch; a value against its rules; a register's rule (D-042); a month twice in the file | «اسم الموظف» not the file's; a movement's typed days not its period's; the same as another line | a record identical to a stored one; (skip) a stored month, its differences listed |
 
 Info only: a document link (not imported), an older «آخر مراجعة», a movement as history.
 
@@ -1164,11 +1218,13 @@ import left `applying` (the server stopped while writing it). Memory: `HR_IMPORT
 
 | Method | Path | Permission | Notes |
 | ------ | ---- | ---------- | ----- |
-| GET | `/imports` | `imports.manage` or `entries.review` | «سجل الإستيراد السابق»: `status`, `mine`, paged (25), newest first; each with `counts` and `actions` |
+| GET | `/imports` | `imports.manage` or `entries.review` | «سجل الإستيراد السابق»: `status`, `mine`, paged (25), newest first; each with `counts` and `actions`. A user kept from any data sees their own only (D-058) |
+| GET | `/imports/columns/{sheet}` | `imports.manage` or `entries.review` | What a sheet's columns can be read as: `{target, label}` (D-058) |
 | POST | `/imports` | `imports.manage` | multipart: `file` (.xlsx, at most `HR_IMPORT_MAX_KB`, 20 MB), `duplicates` (skip by default, update); 201 with the import, or 422 `file` with why it is refused |
-| GET | `/imports/{id}` | `imports.manage` or `entries.review` | The import with `counts` (by status), `actions` (what its rows do: `create`, `update`, `add`, `correct`, `skip`; D-056), and each sheet's own `counts`, `actions` and `columns` (matched, computed, link, unmatched; `target`, `target_label`) |
+| GET | `/imports/{id}` | `imports.manage` or `entries.review` | The import with `counts` (by status), `actions` (what its rows do: `create`, `update`, `add`, `correct`, `skip`; D-056), `needs_mapping`, `column_map`, `replaces_id`, `can_remap`, and each sheet's own `counts`, `actions`, `hidden`, `needs_mapping`, `missing` and `columns` (matched, mapped, computed, link, hidden, unmatched; `target`, `target_label`; D-058) |
+| POST | `/imports/{id}/columns` | `imports.manage`, the uploader | `columns: {sheet: {letter: target}}` (null takes one back): read again as a new import (201) replacing this one; while pending (D-058) |
 | GET | `/imports/{id}/rows` | `imports.manage` or `entries.review` | «معاينة البيانات»: `sheet`, `status`, `personal_number`, `line`, `q` (the start of the number, Arabic digits too, or part of the name; D-056), paged (50) by sheet and line: `line`, `status`, `action`, `personal_number`, `full_name` (the employees' sheet: the name its cells make; a register: the file's name, or its «اسم الموظف»), `cells`, `changes`, `issues` |
-| POST | `/imports/{id}/approve` | `entries.review` | `note`; 422 while a row is invalid; `status` becomes applying, then approved or failed |
+| POST | `/imports/{id}/approve` | `entries.review` | `note`; 422 while a row is invalid or a sheet waits for its columns; 403 when it adds employees and neither the uploader nor the reviewer holds `identity.review` (D-058); `status` becomes applying, then approved or failed |
 | POST | `/imports/{id}/reject` | `entries.review` | `reason` (3 to 2,000); the uploader is notified |
 | POST | `/imports/{id}/cancel` | the uploader | |
 
@@ -1187,6 +1243,7 @@ notifications (section 12): `import_finished` to the uploader and the reviewer, 
 | `imports.failed` | فشل استيراد | the import, sheet, line, message |
 | `imports.rejected` | ردّ استيراد | the import, reason |
 | `imports.cancelled` | إلغاء استيراد | the import |
+| `imports.remapped` | إعادة قراءة استيراد بعد تحديد أعمدته | the new import, the one it replaces, the column map, counts (D-058) |
 
 Each change set it wrote has its own `employees.change_submitted` / `records.change_submitted` and `…_approved`
 events with `import_id`.
@@ -1205,7 +1262,7 @@ PostgreSQL 16), behind the owner's reverse proxy.
 | The scheduler | `app`, the s6 service `laravel-scheduler` | `php artisan schedule:work`; the seven commands of section 10.6, on Damascus time. **One replica only** |
 | Start-up (`AUTORUN_ENABLED`) | `app`, before nginx and the scheduler | `storage:link`, `optimize` (config, routes, events, views); the migrations are the `migrate` service's (`AUTORUN_LARAVEL_MIGRATION=false`) |
 | PostgreSQL 16 | `db` | Not published; data on the `pgdata` volume |
-| Storage | the `storage` volume on `/var/www/html/storage` | Documents (`app/documents`), the daily logs (`logs`, never deleted, D-039), file sessions, mPDF's cache |
+| Storage | the `storage` volume on `/var/www/html/storage` | Documents (`app/documents`), the daily logs (`logs`, never deleted, D-039), the workbooks of imports waiting for review (`app/private/imports`, removed once decided, D-058), file sessions, mPDF's cache |
 
 The cache, the throttles and the scheduler's locks are in the database (`CACHE_STORE=database`, the `cache` table).
 Nothing is queued (`QUEUE_CONNECTION=sync`). Mail goes to the log (`MAIL_MAILER=log`): the notifications are in the
@@ -1300,7 +1357,7 @@ team's, the server's. CI (`.github/workflows/ci.yml`) runs the tests on PostgreS
 ## 17. Testing
 
 `php artisan test` (PostgreSQL database `hr_test`, `RefreshDatabase`, the catalogues seeded through
-`DatabaseSeeder` for every test; the field guide's per-request cache cleared): **214 tests**. The test database's
+`DatabaseSeeder` for every test; the field guide's per-request cache cleared; the `imports` disk faked): **220 tests**. The test database's
 user must be able to create roles (`DatabaseRolesTest`); `postgres` can. Fixed device keys in `tests/Support/TestDeviceKeys.php` (D-020); helpers in
 `tests/Support/StaffTestHelpers.php` (`staffUser($role)`, `admin()`, `pendingDevice()`, `approvedDevice()`,
 `loginThrough()` (challenge and signed login through the API), `actingAsStaff()`).
@@ -1309,12 +1366,13 @@ user must be able to create roles (`DatabaseRolesTest`); `postgres` can. Fixed d
 | --------- | ------ |
 | `Feature/Identity/DeviceLoginTest` | Signed login (token bound to the device, until 00:00 in Damascus, last seen and last login, audit), the token refused after midnight, the username signed as sent and found lowercase, single-use and expired challenges, the same message for every failure (other key, wrong password, unknown user, another user's device, inactive user), a failed login logged with reason, device, username and address but not the password, challenges for approved devices only, logout of one session, a deactivated user's token refused, every role logs in the same way |
 | `Feature/Identity/DeviceManagementTest` | Registration idempotent by key, key and MAC checks, pending cap, status without the owner, approval after the fingerprint (any case and spacing, audit, once), one approved device per user (API and database), none for the inactive, revocation deletes tokens, list filter, permissions, console approval, mass-assignment guard |
-| `Feature/Identity/AccessManagementTest` | Each role's defaults, the administrator holds everything, the general manager read-only, a roleless user holds nothing, catalogue and roles listed, permissions added and removed (404 when not held), the administrator's role fixed, the general manager's read-only, the seeder keeps the administrator's changes, a role changed and audited, the last user manager kept, only the administrator gives the administrator's role, deactivation (tokens, not oneself, once) and reactivation, a new password signs out and keeps the device, users listed and filtered (Arabic digits), data entry and the general manager do not manage access |
+| `Feature/Identity/AccessManagementTest` | Each role's defaults (the two data entry roles alike, adding no employee; the supervisor adding, D-058), the administrator holds everything, the general manager read-only, a roleless user holds nothing, catalogue and roles listed, permissions added and removed (404 when not held), the administrator's role fixed, the general manager's read-only, the seeder keeps the administrator's changes, a role changed and audited, the last user manager kept, only the administrator gives the administrator's role, deactivation (tokens, not oneself, once) and reactivation, a new password signs out and keeps the device, users listed and filtered (Arabic digits), data entry and the general manager do not manage access |
 | `Feature/Identity/StaffUserRegistrationTest` | A user added (normalised username, Arabic digits, hashed password, audit), created inactive with a reason, Arabic messages and field names, unique username and personal number, database CHECKs (username, deactivation) |
 | `Feature/Identity/CreateAdminCommandTest` | `staff:create-admin` with the API's rules, audited `via: console`; weak or mismatched password refused; confirmation when an administrator exists; refused before the roles are seeded |
 | `Feature/Audit/AuditEventApiTest` | Row with actor, category, related ids, address; nothing after a rollback; append-only (update, delete, truncate); category follows the event; newest first with filters (kind, event, related id, actor, Damascus days, bad input); operations only for `audit.view_related`; permission needed; every recorded event has a label and every label is recorded |
 | `Feature/Audit/AuditSealsTest` | The device of a signed-in token on every event, with the address, shown to `audit.view` and hidden from `audit.view_related` (who cannot filter by device); events sealed in a chain, nothing sealed twice, the check intact; the chain neither forks nor is rewritten; an event changed around the guard breaks its seal, the check fails, tells the `audit.view` holders and records a security event; an event the sealing missed is counted (D-057) |
 | `Feature/Audit/DatabaseRolesTest` | The application's role cannot delete, rewrite or truncate the history, delete a file or a change set, alter, disable a trigger, drop or create a table, or read the migrations; the main flows (an addition approved and changed, a record, the log, the badges, logout, the sealing and its check) run under it; every table whose trigger refuses DELETE is in its lists (D-057) |
+| `Feature/Identity/DataAccessTest` | A branch user's unit set and moved (required for that role only, audited), a role's hidden data (never the number or the names, data entry roles only); a branch user's list, search, badges, registers, queues and reminders hold their branch only, another branch's file is 404 everywhere and a file is not moved out; hidden fields left out of the list, the file, the computed values, warnings, missing fields, the history, the guide, the documents and the forms, refused as filters, orders, searches and values; a hidden register 404; no dashboards and only one's own audit events when kept from anything; the supervisor sees it all (D-058) |
 | `Feature/Http/SecurityHeadersTest` | `nosniff` and `no-store` and no `X-Powered-By` on every response; no web origin allowed unless listed, a listed one reads `Content-Disposition`; a `*` never a trusted proxy; every staff route throttled per user (D-057) |
 | `Feature/RequestConventionsTest` | Arabic 401, 403, 404 and 429 (with `Retry-After`), Arabic validation messages, all without `\u` escapes; the database session in UTC |
 | `Feature/Identity/ServerInfoTest` | The system, its API version and its modules without a token; its own rate limit, apart from the login's (D-055) |
@@ -1324,7 +1382,7 @@ user must be able to create roles (`DatabaseRolesTest`); `postgres` can. Fixed d
 | `Feature/Settings/LookupListTest` | The 28 lists, each in its own table, seeded in order with their system codes; the same word in two lists is two rows; everybody reads, the supervisor and the administrator change; added at the end and audited; duplicates by search key (and per list); rename and move; archive, restore (archived duplicate restored, not added); system items renamed, never archived (API and the table's CHECK); an id of another list or an unknown list is 404; reorder all active items; the seeder keeps the managers' changes and restores a missing code |
 | `Feature/Settings/OrgUnitTest` | Six levels with paths and the seventh refused; sibling names unique, cousins free; archive after the children, restore under an active parent; rename; the database trigger (level, root, archive with children, move); data entry reads only |
 | `Feature/Settings/HolidayAndWorkSettingsTest` | Days with both ends, by year; correct and delete (204); ends before start and longer than a year refused; the workbook's branch settings from the start (Friday and Saturday off); changes with their rules (the days off follow the working days, no day twice), each change audited, the same value recording nothing; only settings managers change |
-| `Feature/Employees/EmployeeReviewFlowTest` | Data entry adds: an empty pending file with the values beside it, named from its addition with its counts null (D-055), out of the lists, approved by the supervisor; the administrator adds at once, the supervisor and the general manager cannot add; a change beside the approved value until approved, then history; the supervisor's update at once and logged; refusal needs a reason, withdrawal is the author's; data entry does not approve, nobody approves their own; a stale set is refused; values checked with Arabic field names (dates, ranges, phone, archived and unknown items, unknown fields, contract order, nothing changed); unique national number in the file and in the queue; names required; the history cannot be rewritten (items, decided sets); the general manager reads only; an addition's contract order refused in Arabic, «الرقم الذاتي» one number in any digits (D-056) |
+| `Feature/Employees/EmployeeReviewFlowTest` | The supervisor adds: an empty pending file with the values beside it, named from its addition with its counts null (D-055), out of the lists, approved and locked by the administrator, not by another supervisor (D-058); the administrator adds at once, data entry (central and branch) and the general manager cannot add; a change beside the approved value until approved, then history; the supervisor's update at once and logged; refusal needs a reason, withdrawal is the author's; data entry does not approve, nobody approves their own; a stale set is refused; values checked with Arabic field names (dates, ranges, phone, archived and unknown items, unknown fields, contract order, nothing changed); unique national number in the file and in the queue; names required; the history cannot be rewritten (items, decided sets); the general manager reads only; an addition's contract order refused in Arabic, «الرقم الذاتي» one number in any digits (D-056) |
 | `Feature/Employees/IdentityLockTest` | A locked identity changed by nobody (every role, three fields); the database refuses it, never unlocks, never touches the fingerprint, other fields stay changeable; an empty identity field filled once by the administrator's approval (fingerprint renewed, intact), then locked; the supervisor's approval does not lock, approving an identity change does; the lock action is the administrator's, once; a change waiting when the identity is locked is refused at approval; the administrator approving a new file locks it; the fingerprint catches a change made around the trigger (`employees:verify-identity` fails, audit event); the fingerprint is keyed and does not reveal the number; identity reviewers told of a broken fingerprint (D-056) |
 | `Feature/Employees/CycleReviewTest` | Confirmed once per period, counts when approved (due date, history); without changes and only the cycle's fields; overdue again after the window (and the list filter); the four periods |
 | `Feature/Employees/EmployeeFileTest` | The guide (125 fields and the 13 documents, sections, cycles, lists, 72 counted, the identity fields); completeness of 73; completeness and missing by cycle follow the definitions (settings managers only); age, service years, contract days left for today in Damascus; the workbook's warnings; list search (spellings, Arabic digits, numbers), unit and sub-units, contract, completeness, pending, sort; a unit with people is not archived; the definitions' flags survive reseeding |
@@ -1340,7 +1398,7 @@ user must be able to create roles (`DatabaseRolesTest`); `postgres` can. Fixed d
 | `Feature/Documents/DocumentTest` | The 14 kinds and the five counted; data entry's upload waits (stored by its id, the queue, the badges), the supervisor approves and the completeness follows; a reviewer's upload replaces the current file, the old one superseded and readable, the same content refused; a refusal needs a reason, purges the content, tells the uploader, 410 on download; the uploader alone withdraws; the type from the content, the size limit; the administrator alone removes, with a reason; the download's headers and its security log, `documents.view` needed; a conduct record's document on its record; a document's ✔ from the guide; the database refuses deleting or changing an upload |
 | `Feature/Reports/DashboardTest` | `reports.view` only; the overview's tiles, job statuses with their share, contracts, missing fields, a unit with or without its sub-units, contracts ending soon and files behind on their reviews; the employees dashboard's groups, tiles by item (a renamed item keeps its tile, an added one gets one), its filters, ages, salaries, «طالب حالياً»; the movements dashboard for a year and a month, each leave type, the net, conduct and absence, the chosen employee; one row per file with the year's leave balance and its rating, sorted by the net |
 | `Feature/Reports/FormAndExportTest` | The three forms with the approved values as people read them (a waiting change not printed), the attachments' rows, the status report's year and latest records, the PDF of each (logged), no form for a file not approved; the employees export (every field, a formula kept as text, the list's filters, logged with its rows), a register's and the movements summary's exports, data entry not exporting |
-| `Feature/Imports/ImportTest` | Each sheet's columns matched by title (computed, link, unmatched); every row staged with its line and problems: a value not in its list, a unit not in the structure, a bad national number, a contract out of order, not yes / no, a number twice in the file, another file's national number, a likely duplicate, «مسرح» without its date, a phone typed as a number, a stored employee skipped with its differences, a new file without a name, a review date in the future; a register's unknown or invalid employee, a list value in another spelling, a typed day count, an identical line, a name that differs, a movement as history, a formula-only line ignored; no approval while a row is invalid. An approved import writes the files (identity not locked), their reviews, the movements (taken, the file unchanged) and attendance as change sets of the import, uploader and reviewer kept, rows know what they made, the uploader told, the log; the same file twice refused; update mode corrects a file and a month but never a locked identity, and finds nothing to do the second time; refusals of the whole file (not .xlsx, macros, no known sheet, missing columns, no row); who uploads, reviews, cancels, sends back (notified); a row refused when written rolls everything back and names its line; the tables keep their history; what an import's rows do, per sheet; each row's name; rows found by line, number or name; the import named on every change it wrote, in both queues and the history; the notices' file name and totals (D-056); a row with a pilgrimage count and «لا» invalid (D-057) |
+| `Feature/Imports/ImportTest` | Each sheet's columns matched by title (computed, link, unmatched); every row staged with its line and problems: a value not in its list, a unit not in the structure, a bad national number, a contract out of order, not yes / no, a number twice in the file, another file's national number, a likely duplicate, «مسرح» without its date, a phone typed as a number, a stored employee skipped with its differences, a new file without a name, a review date in the future; a register's unknown or invalid employee, a list value in another spelling, a typed day count, an identical line, a name that differs, a movement as history, a formula-only line ignored; no approval while a row is invalid. An approved import writes the files (identity not locked), their reviews, the movements (taken, the file unchanged) and attendance as change sets of the import, uploader and reviewer kept, rows know what they made, the uploader told, the log; the same file twice refused; update mode corrects a file and a month but never a locked identity, and finds nothing to do the second time; refusals of the whole file (not .xlsx, macros, no known sheet, missing columns, no row); who uploads, reviews, cancels, sends back (notified); a row refused when written rolls everything back and names its line; the tables keep their history; what an import's rows do, per sheet; each row's name; rows found by line, number or name; the import named on every change it wrote, in both queues and the history; the notices' file name and totals (D-056); a row with a pilgrimage count and «لا» invalid (D-057); data entry's new file invalid, its hidden column and register not read, a branch user's other-branch file unknown, each seeing their own imports; a renamed required column waits for the uploader's map, read again as a new import, an optional one too; an import adding employees needs the administrator (D-058) |
 | `Unit/ArabicTextTest`, `Unit/BusinessDayTest` | Digits, search key; the next Damascus midnight, a day's UTC bounds; days and years by calendar date on the edge days, at three hours of the Damascus day (D-056) |
 
 API documentation check: `php artisan scramble:analyze` must report no warnings. Code style: `./vendor/bin/pint`.
@@ -1400,3 +1458,4 @@ console approval, signed login, a call with the token, the audit log.
 | 8.1 | The frontend's items 1 to 7 (D-055): Arabic by default in `config/app.php` and `.env.example`; a file not yet approved named from its addition, its counts null; `GET /records/{type}/summary` for the attendance, conduct and debt tiles; codes for «تنويه» and the three later conduct statuses; the records queue's `employee` and `employees_count`; the public `GET /server` with the modules. Item 7 (the desktop app's updates) is the app team's. 197 tests |
 | 8.2 | The frontend's items 8 to 14 and the Employees review's fixes (D-056): each staged row's `full_name` (a new `import_rows` column, frozen by the guard with the row's action, number and changes); `actions` on an import and each sheet; `import_id` and `import_file_name` on both change set resources and the history, an `import_id` filter on both queues; `line` and `q` on the staged rows; the workbook's `file_name` in a refused import's notice and the written totals in `import_finished`; every notification kind documented; «الرقم الذاتي» in Arabic digits taken as Latin; ages, contract days and cycle days counted by calendar date (`BusinessDay::daysBetween`, `yearsBetween`); an addition's contract order checked; a broken fingerprint told to the identity reviewers (`identity_check_failed`); the owner's tightened checks in the field rules, and on servers migrated before them (`employees:tighten-checks`). Item 7 reverted (the app team's). 201 tests |
 | 8.3 | The owner's answers of 2 Dec and the security guide where it fits (D-057): no Umrah or Hajj count with «لا» (field rules, import, database), the guardian's national number 11 to 20 digits; two database roles (`migrate` as the owner, the application as `hr_app` without schema rights, UPDATE or DELETE on the history; `db:grant-app-role`); the audit log's device on every event, its address and device for `audit.view` only, its seals chained every minute and checked nightly (`audit:seal`, `audit:verify`, `audit_chain_broken`, the `seals` log); `nosniff`, `no-store`, no `X-Powered-By`; CORS closed by default with `Content-Disposition` exposed (item 44); every route throttled; `*` never a trusted proxy; PHP's `exec` and the like disabled in the image; CI with pinned actions; `docs/security.md`. 214 tests |
+| 8.4 | The owner's rules of 2 Dec (D-058): central and branch data entry (`branch_data_entry`, one unit and its sub-units per user, `staff_users.unit_id`, `PUT /users/{user}/unit`); each data entry role's hidden fields, registers and documents (`PUT /roles/{role}/visibility`, `DataAccess`) left out of every read and refused in every write; no dashboards, only one's own imports and audit events when kept from anything; data entry adds no employee, the supervisor does and the administrator approves and locks it; data entry's imports add none, read only what the uploader sees; an unrecognised column mapped by the uploader and the workbook read again (`POST /imports/{id}/columns`); an import adding employees needs the administrator. 220 tests |

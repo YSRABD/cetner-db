@@ -7,6 +7,7 @@ use App\Modules\Employees\Support\IdentityLock;
 use App\Modules\Identity\Enums\StaffRole;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\WorkbookBuilder;
 use Tests\TestCase;
 
 /**
@@ -16,14 +17,18 @@ use Tests\TestCase;
  */
 class IdentityLockTest extends TestCase
 {
-    private function dataEntryFile(): Employee
+    /**
+     * An approved file whose identity is not locked: since D-058 only an import makes one (an addition is the
+     * administrator's to approve, which locks it), here approved by the supervisor.
+     */
+    private function importedFile(): Employee
     {
-        $set = $this->actingAsStaff($this->staffUser())->postJson(self::API.'/employees', ['values' => [
-            'personal_number' => '44001', 'first_name' => 'ليلى', 'father_name' => 'سعيد', 'family_name' => 'الحسن', 'national_number' => '44444444444',
-        ]])->json('data');
-        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/employee-changes/{$set['id']}/approve")->assertOk();
+        $book = (new WorkbookBuilder)->employees([['الرقم الذاتي' => '44001', 'الاسم' => 'ليلى', 'اسم الأب' => 'سعيد', 'العائلة' => 'الحسن', 'الرقم الوطني' => '44444444444']]);
+        $import = $this->actingAsStaff($this->admin())->post(self::API.'/imports', ['file' => $book->upload(), 'duplicates' => 'skip'], ['Accept' => 'application/json'])
+            ->assertCreated()->json('data.id');
+        $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/imports/{$import}/approve")->assertOk();
 
-        return Employee::query()->findOrFail($set['employee']['id']);
+        return Employee::query()->where('personal_number', '44001')->sole();
     }
 
     public function test_a_locked_identity_is_changed_by_nobody(): void
@@ -93,7 +98,7 @@ class IdentityLockTest extends TestCase
 
     public function test_the_supervisors_approval_does_not_lock_and_the_administrator_locks_after(): void
     {
-        $employee = $this->dataEntryFile();
+        $employee = $this->importedFile();
         $this->assertFalse(IdentityLock::isLocked($employee));
 
         // Before the lock, an identity correction is possible, and goes to the administrator.
@@ -114,7 +119,7 @@ class IdentityLockTest extends TestCase
 
     public function test_the_lock_action_is_the_administrators_once(): void
     {
-        $employee = $this->dataEntryFile();
+        $employee = $this->importedFile();
 
         $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API."/employees/{$employee->id}/identity/lock")->assertForbidden();
 
@@ -127,7 +132,7 @@ class IdentityLockTest extends TestCase
 
     public function test_a_change_waiting_when_the_identity_is_locked_is_refused_at_approval(): void
     {
-        $employee = $this->dataEntryFile();
+        $employee = $this->importedFile();
         $this->actingAsStaff($this->staffUser());
         $first = $this->patchJson(self::API."/employees/{$employee->id}", ['values' => ['family_name' => 'الحسني']])->json('data.id');
         $this->actingAsStaff($this->staffUser());
@@ -144,7 +149,7 @@ class IdentityLockTest extends TestCase
 
     public function test_the_administrator_approving_a_new_file_locks_it(): void
     {
-        $set = $this->actingAsStaff($this->staffUser())->postJson(self::API.'/employees', ['values' => [
+        $set = $this->actingAsStaff($this->staffUser(StaffRole::Supervisor))->postJson(self::API.'/employees', ['values' => [
             'personal_number' => '44002', 'national_number' => '44444444402', 'first_name' => 'هدى', 'father_name' => 'محمود', 'family_name' => 'السيد',
         ]])->json('data');
 

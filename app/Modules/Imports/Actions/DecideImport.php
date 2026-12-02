@@ -6,6 +6,7 @@ use App\Modules\Audit\Support\AuditTrail;
 use App\Modules\Identity\Models\StaffUser;
 use App\Modules\Imports\Enums\ImportStatus;
 use App\Modules\Imports\Models\Import;
+use App\Modules\Imports\Models\ImportRow;
 use App\Modules\Notifications\Notifications\ChangeRejected;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +15,9 @@ use Illuminate\Validation\ValidationException;
 /**
  * A staged import's outcome (D-053): approved by a reviewer (then written after the response), sent back with a
  * reason, or taken back by its uploader. It is approved only without a row «غير صالحة»: the owner fixes the
- * workbook and uploads it again, so what is imported is what the workbook says.
+ * workbook and uploads it again, so what is imported is what the workbook says. Not while a sheet waits for its
+ * columns; and one that adds employees needs the administrator, as uploader or reviewer (D-058). Once decided, the
+ * kept workbook is removed.
  */
 final class DecideImport
 {
@@ -26,6 +29,17 @@ final class DecideImport
 
             if ($invalid > 0) {
                 throw ValidationException::withMessages(['import' => __('imports.has_invalid', ['count' => $invalid])]);
+            }
+
+            if (collect($import->sheets)->contains(fn ($s) => $s['needs_mapping'] ?? false)) {
+                throw ValidationException::withMessages(['import' => __('imports.needs_mapping')]);
+            }
+
+            // New files are the administrator's to approve, as the supervisor's additions are (D-058).
+            $adds = ImportRow::query()->where('import_id', $import->id)->where('action', 'create')->exists();
+
+            if ($adds && ! $reviewer->hasPermission('identity.review') && ! ($import->uploader?->hasPermission('identity.review') ?? false)) {
+                throw new AuthorizationException(__('imports.needs_identity_reviewer'));
             }
 
             $import->forceFill([
@@ -40,6 +54,8 @@ final class DecideImport
             return $import;
         });
 
+        StageImport::forget($import);
+
         // Written after the response: a large workbook takes minutes; the screen follows the import's status.
         dispatch(fn () => app(ApplyImport::class)->handle($import->id))->afterResponse();
 
@@ -48,7 +64,7 @@ final class DecideImport
 
     public function reject(Import $import, StaffUser $reviewer, string $reason): Import
     {
-        return DB::transaction(function () use ($import, $reviewer, $reason) {
+        return tap(DB::transaction(function () use ($import, $reviewer, $reason) {
             $import = $this->lockPending($import);
             $import->forceFill(['status' => ImportStatus::Rejected, 'decided_by' => $reviewer->getKey(), 'decided_at' => now(), 'decision_note' => self::clean($reason)])->save();
 
@@ -57,12 +73,12 @@ final class DecideImport
                 extra: ['file_name' => $import->file_name]));
 
             return $import;
-        });
+        }), StageImport::forget(...));
     }
 
     public function cancel(Import $import, StaffUser $uploader): Import
     {
-        return DB::transaction(function () use ($import, $uploader) {
+        return tap(DB::transaction(function () use ($import, $uploader) {
             $import = $this->lockPending($import);
 
             if ($import->uploaded_by !== $uploader->getKey()) {
@@ -73,7 +89,7 @@ final class DecideImport
             AuditTrail::record('imports.cancelled', $uploader, ['import_id' => $import->id]);
 
             return $import;
-        });
+        }), StageImport::forget(...));
     }
 
     private function lockPending(Import $import): Import

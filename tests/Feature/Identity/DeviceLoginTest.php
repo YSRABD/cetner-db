@@ -27,7 +27,8 @@ class DeviceLoginTest extends TestCase
             ->assertJsonPath('user.username', $user->username)
             ->assertJsonPath('user.role.slug', 'data_entry');
 
-        $this->assertContains('employees.create', $response->json('user.permissions'));
+        $this->assertContains('employees.update', $response->json('user.permissions'));
+        $this->assertNotContains('employees.create', $response->json('user.permissions'));
 
         $token = AccessToken::query()->sole();
         $this->assertSame($device->id, $token->staff_device_id);

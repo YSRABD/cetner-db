@@ -4,6 +4,8 @@ namespace App\Modules\Records\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Employees\Enums\ChangeSetStatus;
+use App\Modules\Employees\Support\FieldCatalogue;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Actions\SubmitRecordChanges;
 use App\Modules\Records\Enums\RecordAction;
 use App\Modules\Records\Enums\RecordType;
@@ -24,6 +26,7 @@ use App\Modules\Records\Support\RecordRegister;
 use App\Modules\Records\Support\RegisterSummary;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The four records: `{type}` is movements, attendance, conduct or debts. Every entry is a change that waits for a
@@ -35,6 +38,7 @@ class RecordController extends Controller
     public function fields(string $type): JsonResponse
     {
         $t = RecordType::from($type);
+        DataAccess::current()->ensureRegister($t);
 
         return response()->json(['data' => [
             'record_type' => $t->value,
@@ -59,7 +63,9 @@ class RecordController extends Controller
     public function index(RecordIndexRequest $request, string $type): AnonymousResourceCollection
     {
         $t = RecordType::from($type);
+        DataAccess::current()->ensureRegister($t);
         $f = $request->validated();
+        self::ensureFilters($f);
 
         $records = RecordRegister::query($t, $f)->with(['employee', 'creator', 'approver'])
             ->paginate((int) ($f['per_page'] ?? 25))->withQueryString();
@@ -74,6 +80,9 @@ class RecordController extends Controller
      */
     public function summary(RecordIndexRequest $request, string $type): JsonResponse
     {
+        DataAccess::current()->ensureRegister($type);
+        self::ensureFilters($request->validated());
+
         return response()->json(['data' => RegisterSummary::of(RecordType::from($type), $request->validated())]);
     }
 
@@ -81,8 +90,11 @@ class RecordController extends Controller
     public function show(string $type, string $record): RecordResource
     {
         $t = RecordType::from($type);
+        $access = DataAccess::current();
+        $access->ensureRegister($t);
         $model = RecordRegister::find($t, $record) ?? abort(404);
         $model->load(['employee', 'creator', 'approver']);
+        $access->ensureEmployee($model->employee);
         RecordPage::prepare($t, [$model]);
 
         return new RecordResource($model);
@@ -167,10 +179,23 @@ class RecordController extends Controller
         return $this->submitted($action->handle(RecordType::from($type), $changes, $request->validated('note'), $request->user()));
     }
 
-    /** An approved record (removed ones too), for a change. */
+    /** Not by a unit the user cannot see (D-058). */
+    private static function ensureFilters(array $f): void
+    {
+        if (($f['org_unit_id'] ?? null) !== null && ! DataAccess::current()->seesField('org_unit_id')) {
+            throw ValidationException::withMessages(['org_unit_id' => __('identity.field_hidden', ['field' => FieldCatalogue::get('org_unit_id')['label']])]);
+        }
+    }
+
+    /** An approved record (removed ones too), for a change: of a register and a file the user sees (D-058). */
     private function find(RecordType $type, string $id): EmployeeRecord
     {
-        return $type->model()::query()->findOrFail($id);
+        $access = DataAccess::current();
+        $access->ensureRegister($type);
+        $record = $type->model()::query()->findOrFail($id);
+        $access->ensureEmployee($record->employee);
+
+        return $record;
     }
 
     private function submitted($set): JsonResponse

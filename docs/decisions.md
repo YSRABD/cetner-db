@@ -246,7 +246,7 @@ Template at the end of this file.
   public endpoints carry `@unauthenticated`. `php artisan scramble:analyze` must report no warnings. The pages
   (`/docs/api`) are open in `local` only; in production nginx serves `/api/…` alone.
 
-### D-023 The supervisor reviews everything; reads and updates, adds and deletes nothing
+### D-023 The supervisor reviews everything; reads and updates, adds and deletes nothing (adds employees since D-058)
 
 - **Status:** Accepted (owner, 23 Nov: OD-8, OD-9)
 - **Decision:**
@@ -1182,6 +1182,50 @@ The desktop app team's list of what the app needs from the backend (`backend-fee
   application's role cannot); a restore is followed by `docker compose run --rm migrate`, which gives the role its
   rights again. The application's role cannot create tables, so a package that does at runtime needs a migration.
 
+### D-058 Batch 8.4: central and branch data entry, hidden data, the supervisor's additions, unrecognised columns
+
+- **Status:** Accepted (owner, 2 Dec)
+- **Context:** the owner changed the business rules: two kinds of data entry, central (every employee) and branch
+  (their branch's); neither sees some data, which the administrator chooses, nor the registers that hold it; data
+  entry no longer adds employees, only changes them, and imports workbooks that add none; «المدقق» (the supervisor)
+  adds employees. And asked whether an import still works when a column's title is reworded.
+- **Decision:**
+  - **Two data entry roles:** `data_entry` («مدخل بيانات مركزي») and `branch_data_entry` («مدخل بيانات فرع»), with the
+    same defaults, without `employees.create`.
+  - **A branch is a unit the administrator picks** for each branch user (`staff_users.unit_id`, required for that
+    role, refused for the others): they see the files whose «جهة العمل» is that unit or one under it. Anything else
+    does not exist for them (404), the guide's "same answer for not found and not yours"; they cannot move a file or
+    a movement out of the branch.
+  - **Hidden data per role** (`roles.hidden_fields`, `hidden_registers`, `hidden_documents`; `PUT
+    /roles/{role}/visibility`), set on the two data entry roles only. The personal number and the three names are
+    never hidden: a file is found and named by them. A hidden field is left out of everything read (with what is
+    computed from it) and refused in everything sent, filtered, ordered or searched; a hidden register or document kind
+    is 404. `DataAccess` holds the rule; every read and write that touches a file goes through it.
+  - **Kept from anything, kept from the whole:** the dashboards and exports are refused (403) to a user kept from any
+    data, whatever the permissions; such a user sees their own imports and their own audit events only, the others'
+    being about files and fields they may not see.
+  - **The supervisor adds employees** (`employees.create`), and a new file is all identity: it waits for the
+    administrator, whose approval locks it, as any identity change does (D-034). The administrator's own addition
+    applies at once.
+  - **Data entry's imports add no file:** a row for a number not stored (or another branch's) is an error. The import
+    reads only what its uploader sees (hidden columns and registers are not read). An import that adds files needs the
+    administrator, as uploader or reviewer.
+  - **A reworded title:** a column is found by its title (any hamza, ta marbuta, ya, tashkeel, spacing or digits),
+    not by its meaning. A title not recognised was ignored silently unless a required column was missing, which
+    refused the file. Now the import lists it as `unmatched`, a missing required column no longer refuses the file
+    when some titles were not recognised, and the uploader says what each column is; the kept workbook is read again
+    as a new import that replaces the one before.
+- **Why:** one rule in one place (`DataAccess`) is what keeps a hidden value from leaking through one of the many
+  places that show a file. A unit per user follows the structure the owner already keeps. Reading again as a new import
+  keeps every staged row unchanged, as the guard wants (D-053), and the history says what was read how.
+- **Rejected:** hiding data per user (the owner chose per role); a branch as a fixed level of the structure, or a new
+  list beside it; synonyms of titles kept by the administrator, or refusing a file over an unknown title (the owner
+  chose the uploader's map); keeping hidden values in the staged rows; letting a restricted user's dashboards compute
+  over their branch (a second set of figures to keep correct).
+- **Consequences:** an approved file whose identity is not locked now comes only from an import. The desktop app reads
+  `auth/me`'s `data_access` to leave hidden fields and registers out of its screens, and must expect 404 for another
+  branch's file. Settings (lists, units, holidays) stay readable by everyone.
+
 ---
 
 ## Open questions
@@ -1214,6 +1258,10 @@ The desktop app team's list of what the app needs from the backend (`backend-fee
 | OD-25 | «صلة السكن بجهة الطوارئ» in the design, not in the workbook (frontend Q-13). | **Answered** (26 Nov): not added. |
 | OD-26 | What the dashboard's period filters (frontend Q-14); what makes the attendance «complete» (Q-16). | **Answered** (26 Nov): neither is built: the dashboards have no period filter of that kind and nothing marks a month's attendance «complete». |
 | OD-27 | Which data an import brings (frontend Q-17): the employees' files only, or the four registers too? | **Answered** (26 Nov): the files and the four registers, each if present; every conflict, mismatch and mistake shown by line (D-053). |
+| OD-28 | A branch data entry user's branch: a unit picked per user, a fixed level, or a new list? | **Answered** (2 Dec): a unit the administrator picks, with the units under it (D-058). |
+| OD-29 | Where the hidden columns and registers are set: per role, for both, or per user? | **Answered** (2 Dec): per role (D-058). |
+| OD-30 | Does the supervisor's new employee take effect at once? | **Answered** (2 Dec): no, it waits for the administrator, who approves and locks it (D-058). |
+| OD-31 | An import's column with a reworded title. | **Answered** (2 Dec): the uploader says what it is, and the workbook is read again (D-058). |
 | OD-12 | Scale and performance (owner's questions, 23 Nov): cache, distributed database, history. | **Answered in D-031.** |
 
 ---

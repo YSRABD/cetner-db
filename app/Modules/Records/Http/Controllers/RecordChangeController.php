@@ -4,7 +4,9 @@ namespace App\Modules\Records\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Employees\Http\Requests\DecisionRequest;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Actions\DecideRecordChangeSet;
+use App\Modules\Records\Enums\RecordType;
 use App\Modules\Records\Http\Requests\RecordChangeIndexRequest;
 use App\Modules\Records\Http\Resources\RecordChangeSetResource;
 use App\Modules\Records\Models\RecordChangeItem;
@@ -20,8 +22,15 @@ class RecordChangeController extends Controller
         $f = $request->validated();
         $status = $f['status'] ?? 'pending';
 
+        $access = DataAccess::current();
+
         $sets = RecordChangeSet::query()
             ->with(['submitter', 'reviewer'])
+            // Not a register the user cannot see, nor a set touching a file outside their branch (D-058).
+            ->whereNotIn('record_type', $access->seesRegister(RecordType::Debts) ? $access->hiddenRegisters() : [...$access->hiddenRegisters(), RecordType::Payments->value])
+            ->when($access->scoped(), fn ($q) => $q->whereNotExists(fn ($items) => $access->outside(
+                $items->selectRaw('1')->from('record_change_items')->whereColumn('record_change_items.change_set_id', 'record_change_sets.id'),
+                'record_change_items.employee_id')))
             ->where('status', $status)
             ->when($f['record_type'] ?? null, fn ($q, $t) => $q->where('record_type', $t))
             ->when($f['employee_id'] ?? null, fn ($q, $id) => $q->whereIn('id', RecordChangeItem::query()->select('change_set_id')->where('employee_id', $id)))
@@ -40,6 +49,14 @@ class RecordChangeController extends Controller
     /** One submission with every change: each record's approved value beside the proposed one. */
     public function show(RecordChangeSet $set): RecordChangeSetResource
     {
+        $access = DataAccess::current();
+        $access->ensureRegister($set->record_type);
+        $set->load('items.employee');
+
+        foreach ($set->items as $item) {
+            $access->ensureEmployee($item->employee);
+        }
+
         return new RecordChangeSetResource($set->load(['items.employee', 'submitter', 'reviewer']));
     }
 

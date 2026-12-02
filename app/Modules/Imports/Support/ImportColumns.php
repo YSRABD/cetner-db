@@ -161,6 +161,37 @@ final class ImportColumns
     }
 
     /** The target's key in a row's `values`, for the frontend: `field:first_name`, `org_level:2` … */
+    /**
+     * What a sheet's columns can be: every input target (not the formulas), key => label, for the uploader to choose
+     * from when a title is not recognised (D-058).
+     *
+     * @return array<string, string>
+     */
+    public static function targets(ImportSheet $sheet): array
+    {
+        $out = [];
+
+        foreach (self::map($sheet) as $target) {
+            if ($target[0] !== self::COMPUTED) {
+                $out[self::key($target)] ??= self::label($sheet, $target);
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array{0: string, 1: string|int|null}|null a target by its key */
+    public static function fromKey(ImportSheet $sheet, string $key): ?array
+    {
+        foreach (self::map($sheet) as $target) {
+            if ($target[0] !== self::COMPUTED && self::key($target) === $key) {
+                return $target;
+            }
+        }
+
+        return null;
+    }
+
     public static function key(array $target): string
     {
         return $target[1] === null ? $target[0] : $target[0].':'.$target[1];

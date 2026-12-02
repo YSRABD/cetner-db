@@ -30,6 +30,8 @@ use Illuminate\Support\Carbon;
  * @property ?Carbon $applied_at
  * @property ?array<string, mixed> $applied
  * @property ?array<string, mixed> $failure
+ * @property array<string, array<string, string>> $column_map sheet => column letter => target key (D-058)
+ * @property ?string $replaces_id the import this one was read again from (D-058)
  */
 class Import extends Model
 {
@@ -43,6 +45,7 @@ class Import extends Model
             'duplicates' => Duplicates::class,
             'status' => ImportStatus::class,
             'sheets' => 'array',
+            'column_map' => 'array',
             'counts' => 'array',
             'applied' => 'array',
             'failure' => 'array',

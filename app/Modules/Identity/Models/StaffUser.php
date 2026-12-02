@@ -3,6 +3,7 @@
 namespace App\Modules\Identity\Models;
 
 use App\Modules\Identity\Support\Username;
+use App\Modules\Settings\Models\OrgUnit;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -28,6 +29,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property ?int $role_id
  * @property ?string $role_assigned_by
  * @property ?Carbon $role_assigned_at
+ * @property ?int $unit_id the branch data entry user's unit (D-058)
  */
 class StaffUser extends Authenticatable
 {
@@ -68,6 +70,12 @@ class StaffUser extends Authenticatable
     public function role(): BelongsTo
     {
         return $this->belongsTo(Role::class);
+    }
+
+    /** A branch data entry user's unit: they see its employees and those of the units under it (D-058). */
+    public function unit(): BelongsTo
+    {
+        return $this->belongsTo(OrgUnit::class, 'unit_id');
     }
 
     public function devices(): HasMany

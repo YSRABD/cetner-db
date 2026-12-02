@@ -4,6 +4,7 @@ namespace Tests\Feature\Audit;
 
 use App\Modules\Audit\Support\AuditSeals;
 use App\Modules\Audit\Support\DatabaseRoles;
+use App\Modules\Identity\Enums\StaffRole;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -59,11 +60,11 @@ class DatabaseRolesTest extends TestCase
     {
         Storage::fake('documents');
         $admin = $this->admin();
-        $entry = $this->staffUser();
+        $supervisor = $this->staffUser(StaffRole::Supervisor);
         DB::statement('SET LOCAL ROLE '.self::ROLE);
 
         // An addition waits, is approved, is changed; a record; a document; the log and the notices.
-        $set = $this->actingAsStaff($entry)->postJson(self::API.'/employees', ['values' => [
+        $set = $this->actingAsStaff($supervisor)->postJson(self::API.'/employees', ['values' => [
             'personal_number' => '6001', 'national_number' => '06001000001', 'first_name' => 'سامر', 'father_name' => 'خالد', 'family_name' => 'العلي',
         ]])->assertCreated()->json('data');
         $this->actingAsStaff($admin)->postJson(self::API."/employee-changes/{$set['id']}/approve")->assertOk();

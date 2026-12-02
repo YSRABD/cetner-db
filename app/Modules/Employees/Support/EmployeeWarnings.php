@@ -13,6 +13,21 @@ final class EmployeeWarnings
     public const CONTRACT_SOON_DAYS = 30;
 
     /**
+     * The fields a warning is read from: hidden with any of them (D-058).
+     *
+     * @return list<string>
+     */
+    public static function fieldsOf(string $code): array
+    {
+        return match ($code) {
+            'discharge_date_missing' => ['discharge_date', 'job_status_id'],
+            'active_but_left' => ['employee_status_id', 'job_status_id'],
+            'contract_ended', 'contract_ending' => ['contract_ends_on'],
+            default => [],
+        };
+    }
+
+    /**
      * @param  array<string, array{overdue: bool}>  $reviews  ReviewStatus::of()
      * @return list<array{code: string, field: ?string, message: string}>
      */

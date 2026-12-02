@@ -6,6 +6,7 @@ use App\Modules\Documents\Support\DocumentQueries;
 use App\Modules\Employees\Enums\ChangeSetStatus;
 use App\Modules\Employees\Enums\Cycle;
 use App\Modules\Identity\Models\StaffUser;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Settings\Models\WorkSettings;
 use App\Support\BusinessDay;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,7 @@ final class Badges
      *     reviews: array{employee_changes: int, record_changes: int, documents: int, imports: int, total: int}|null,
      *     identity: array{to_review: int, to_lock: int}|null,
      *     mine: array{pending: int},
-     *     employees: array{contracts_ending_soon: int, monthly_overdue: int}|null
+     *     employees: array{contracts_ending_soon: ?int, monthly_overdue: int}|null
      * }
      */
     public static function for(StaffUser $user): array
@@ -53,10 +54,12 @@ final class Badges
 
         // The same reading as the register's `overdue_cycle=monthly` filter.
         $since = $today->subDays((int) WorkSettings::current()->getAttribute(Cycle::Monthly->windowColumn()))->format('Y-m-d');
+        // A branch user's files; null for a contract date they cannot see (D-058).
+        $access = DataAccess::of($user);
         $employees = $user->hasPermission('employees.view') ? [
-            'contracts_ending_soon' => (int) DB::table('employees')->where('file_status', 'active')
-                ->whereBetween('contract_ends_on', [$today->format('Y-m-d'), $today->addDays(30)->format('Y-m-d')])->count(),
-            'monthly_overdue' => (int) DB::table('employees')->where('file_status', 'active')
+            'contracts_ending_soon' => $access->seesField('contract_ends_on') ? (int) $access->limitEmployees(DB::table('employees'))->where('file_status', 'active')
+                ->whereBetween('contract_ends_on', [$today->format('Y-m-d'), $today->addDays(30)->format('Y-m-d')])->count() : null,
+            'monthly_overdue' => (int) $access->limitEmployees(DB::table('employees'))->where('file_status', 'active')
                 ->whereNotExists(fn ($r) => $r->from('employee_reviews')->whereColumn('employee_reviews.employee_id', 'employees.id')
                     ->where('employee_reviews.cycle', Cycle::Monthly->value)->where('employee_reviews.reviewed_on', '>=', $since))
                 ->count(),

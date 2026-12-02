@@ -59,4 +59,15 @@ return [
     'record_same_in_file' => 'مطابق للسطر :line: قد يكون مكرراً.',
     'month_twice' => 'شهر :month للموظف :number مكرر في الملف (الأسطر :lines).',
     'month_exists_skipped' => 'دوام شهر :month محفوظ ولم يُغيَّر: «تخطي السجل».',
+    // D-058
+    'cannot_add' => 'الرقم الذاتي :number ليس لموظف محفوظ: مدخل البيانات لا يضيف موظفين جدداً.',
+    'needs_mapping' => 'في الملف أعمدة لم تُعرف عناوينها وينقصه عمود مطلوب: حدّد ما يقابل كل عمود ثم أعد القراءة.',
+    'remap_only_pending' => 'تُحدَّد الأعمدة لاستيراد ينتظر المراجعة فقط.',
+    'remap_uploader_only' => 'يحدد الأعمدة من رفع الملف فقط.',
+    'remap_file_gone' => 'لم يعد الملف محفوظاً: ارفعه من جديد.',
+    'remap_column_unknown' => 'العمود :letter ليس في ورقة «:sheet».',
+    'remap_target_twice' => '«:target» محدد لأكثر من عمود في ورقة «:sheet».',
+    'remap_target_taken' => '«:target» مقروء من عمود آخر في ورقة «:sheet».',
+    'needs_identity_reviewer' => 'يضيف هذا الاستيراد موظفين جدداً: يعتمده مدير النظام.',
+    'remapped_note' => 'أُعيدت قراءته بعد تحديد أعمدته.',
 ];

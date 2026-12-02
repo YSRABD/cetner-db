@@ -4,6 +4,7 @@ namespace App\Modules\Records\Support;
 
 use App\Modules\Employees\Enums\ChangeSetStatus;
 use App\Modules\Employees\Support\EmployeeQuery;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Enums\DebtStatus;
 use App\Modules\Records\Enums\RecordAction;
 use App\Modules\Records\Enums\RecordType;
@@ -75,6 +76,8 @@ final class RecordRegister
         }
 
         self::filter($type, $query, $table, $f);
+        // A branch data entry user's files only (D-058).
+        DataAccess::current()->limitByEmployee($query, "{$table}.employee_id");
         self::sort($type, $query, $table, $f['sort'] ?? 'date', $f['direction'] ?? 'desc');
 
         return $query;

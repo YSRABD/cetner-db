@@ -4,6 +4,7 @@ namespace App\Modules\Records\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Employees\Models\Employee;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Http\Requests\PlannedDaysRequest;
 use App\Modules\Records\Http\Requests\YearRequest;
 use App\Modules\Records\Http\Resources\PlannedDaysResource;
@@ -19,6 +20,8 @@ class EmployeeRecordsController extends Controller
      */
     public function summary(YearRequest $request, Employee $employee): RecordSummaryResource
     {
+        DataAccess::current()->ensureEmployee($employee);
+
         return new RecordSummaryResource($employee, (int) ($request->validated('year') ?? BusinessDay::today()->year));
     }
 

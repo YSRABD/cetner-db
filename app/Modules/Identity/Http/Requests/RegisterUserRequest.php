@@ -29,6 +29,8 @@ class RegisterUserRequest extends FormRequest
             'is_active' => ['sometimes', 'boolean'],
             /** The role's slug. */
             'role' => ['required', 'string', 'exists:roles,slug'],
+            /** A branch data entry user's unit (required for that role, refused for the others, D-058). */
+            'unit_id' => ['nullable', 'integer', 'exists:org_units,id'],
             'password' => ['required', 'string', 'max:200', 'confirmed', StaffPassword::rule()],
         ];
     }

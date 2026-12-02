@@ -4,6 +4,7 @@ use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\UnescapedUnicodeJson;
 use App\Modules\Identity\Http\Middleware\EnsureStaffIsActive;
 use App\Modules\Identity\Http\Middleware\RequireAnyPermission;
+use App\Modules\Identity\Http\Middleware\RequireFullAccess;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -29,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'staff.active' => EnsureStaffIsActive::class,
             'can.any' => RequireAnyPermission::class,
+            'access.full' => RequireFullAccess::class,
         ]);
         // Bearer tokens only: an unauthenticated API request is a 401, never a redirect to a login page.
         $middleware->redirectGuestsTo(fn () => null);

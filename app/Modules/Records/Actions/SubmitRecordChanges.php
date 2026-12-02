@@ -6,6 +6,7 @@ use App\Modules\Audit\Support\AuditTrail;
 use App\Modules\Employees\Enums\ChangeSetStatus;
 use App\Modules\Employees\Models\Employee;
 use App\Modules\Identity\Models\StaffUser;
+use App\Modules\Identity\Support\DataAccess;
 use App\Modules\Records\Enums\RecordAction;
 use App\Modules\Records\Enums\RecordType;
 use App\Modules\Records\Models\EmployeeDebt;
@@ -16,6 +17,7 @@ use App\Modules\Records\Support\RecordCatalogue;
 use App\Modules\Records\Support\RecordChange;
 use App\Modules\Records\Support\RecordValues;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -28,11 +30,18 @@ use Illuminate\Validation\ValidationException;
  */
 final class SubmitRecordChanges
 {
+    /** What the author sees (D-058): set by each submission; everything for the import's writing. */
+    private ?DataAccess $access = null;
+
     public function __construct(private readonly ApplyRecordChangeSet $apply) {}
 
     /** @param list<RecordChange> $changes */
     public function handle(RecordType $type, array $changes, ?string $note, StaffUser $author): RecordChangeSet
     {
+        // A register the author cannot see does not exist; a file outside their branch is unknown (D-058).
+        $this->access = DataAccess::of($author);
+        $this->access->ensureRegister($type);
+
         if ($changes === []) {
             throw ValidationException::withMessages(['changes' => __('records.nothing_to_change')]);
         }
@@ -115,8 +124,9 @@ final class SubmitRecordChanges
             return [];
         }
 
-        // By id, and by «الرقم الذاتي» (keyed `#number`), as the workbook names the employee of a row.
-        $found = Employee::query()->where(fn ($q) => $q->whereIn('id', $ids)->orWhereIn('personal_number', $numbers))
+        // By id, and by «الرقم الذاتي» (keyed `#number`), as the workbook names the employee of a row; within the
+        // author's branch (D-058).
+        $found = $this->seen(Employee::query()->where(fn ($q) => $q->whereIn('id', $ids)->orWhereIn('personal_number', $numbers)))
             ->get(['id', 'file_status', 'personal_number']);
 
         return $found->keyBy('id')->all() + $found->whereNotNull('personal_number')->keyBy(fn (Employee $e) => '#'.$e->personal_number)->all();
@@ -139,7 +149,7 @@ final class SubmitRecordChanges
                 $change->employeeId !== null => $employees[$change->employeeId] ?? null,
                 $change->personalNumber !== null => $employees['#'.$change->personalNumber] ?? null,
                 // A payment's employee is its debt's.
-                $debt !== null => Employee::query()->find($debt->employee_id, ['id', 'file_status', 'personal_number']),
+                $debt !== null => $this->seen(Employee::query())->find($debt->employee_id, ['id', 'file_status', 'personal_number']),
                 default => null,
             };
 
@@ -167,6 +177,7 @@ final class SubmitRecordChanges
 
             $values = RecordValues::validate($type, $change->values, $at);
             RecordValues::ensureConsistent($type, $values, $at);
+            $this->ensureUnit($values, $at);
 
             if ($type === RecordType::Payments) {
                 $this->ensurePayable($debt, $employee, (float) $values['amount'], $at);
@@ -183,6 +194,11 @@ final class SubmitRecordChanges
         }
 
         $record = $change->recordId === null ? null : ($records[$change->recordId] ?? null);
+
+        // A record of a file outside the author's branch is unknown to them (D-058).
+        if ($record !== null && $this->access?->scoped() && ! isset($employees[$record->employee_id])) {
+            $record = null;
+        }
 
         if ($record === null || $record->isDeleted()) {
             throw ValidationException::withMessages([$base => __('records.record_unknown')]);
@@ -225,6 +241,8 @@ final class SubmitRecordChanges
         if ($new === []) {
             throw ValidationException::withMessages([$at => __('records.nothing_changed')]);
         }
+
+        $this->ensureUnit($new, $at);
 
         RecordValues::ensureConsistent($type, array_merge($current, $new), $at, (float) $record->getAttribute('payments_total'));
 
@@ -323,6 +341,20 @@ final class SubmitRecordChanges
     public static function hasPayments(string $debtId): bool
     {
         return DB::table('employee_debt_payments')->where('debt_id', $debtId)->whereNull('deleted_at')->exists();
+    }
+
+    /** The author's files (D-058). */
+    private function seen(Builder $query): Builder
+    {
+        return $this->access === null ? $query : $this->access->limitEmployees($query);
+    }
+
+    /** A movement's new unit stays within a branch user's branch (D-058). */
+    private function ensureUnit(array $values, string $at): void
+    {
+        if (isset($values['new_org_unit_id'])) {
+            $this->access?->ensureUnit((int) $values['new_org_unit_id'], $at.'.new_org_unit_id');
+        }
     }
 
     private function base(RecordChange $change): string
